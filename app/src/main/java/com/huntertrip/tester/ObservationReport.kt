@@ -6,13 +6,34 @@ import org.json.JSONObject
 class ObservationReport(
     private val metadata: JSONObject,
     private val events: List<DiagnosticEvent>,
-    private val startedAt: String?,
-    private val endedAt: String?
+    private val observation: ObservationSnapshot
 ) {
+    private val observationEvents: List<DiagnosticEvent>
+        get() = observation.sessionId?.let { id -> events.filter { it.metadata["observation_session_id"] == id } }.orEmpty()
+
     fun toJson(): JSONObject {
+        val windowEvents = observationEvents
         val info = JSONObject(metadata.toString())
-            .put("observation_started_at", startedAt ?: JSONObject.NULL)
-            .put("observation_ended_at", endedAt ?: JSONObject.NULL)
+            .put("observation_session_id", observation.sessionId ?: JSONObject.NULL)
+            .put("observation_state", observation.state.name)
+            .put("observation_status", observation.exportStatus.name)
+            .put("observation_started_at", observation.startedAt ?: JSONObject.NULL)
+            .put("observation_ended_at", observation.endedAt ?: JSONObject.NULL)
+            .put("observation_started_elapsed_realtime_ms", observation.startedElapsedRealtimeMs ?: JSONObject.NULL)
+            .put("observation_ended_elapsed_realtime_ms", observation.endedElapsedRealtimeMs ?: JSONObject.NULL)
+            .put("observation_duration_ms", observation.durationMs)
+            .put("observation_stop_reason", observation.stopReason ?: JSONObject.NULL)
+            .put("local_server_advertising", false)
+            .put("remote_client_session_id", metadata.optString("remoteClientSessionId").takeIf { it.isNotBlank() && it != "none" }?.let { it } ?: latestSession(ObservationRole.REMOTE_CLIENT) ?: JSONObject.NULL)
+            .put("local_server_session_id", latestSession(ObservationRole.LOCAL_SERVER) ?: JSONObject.NULL)
+            .put("local_server_peer_count", metadata.optInt("localServerConnectedPeerCount"))
+            .put("remote_client_state", metadata.optString("connectionState", "not_recorded"))
+            .put("local_server_state", metadata.optString("serverState", "not_recorded"))
+            .put("incoming_write_count", windowEvents.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
+            .put("incoming_read_count", windowEvents.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" })
+            .put("incoming_descriptor_write_count", windowEvents.count { it.eventType == "SERVER_DESCRIPTOR_WRITE_REQUEST" })
+            .put("incoming_descriptor_read_count", windowEvents.count { it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
+            .put("remote_notification_count", windowEvents.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
             .put("observe_only", true)
             .put("application_commands_transmitted", false)
         val client = events.filter { it.role == ObservationRole.REMOTE_CLIENT }
@@ -31,8 +52,11 @@ class ObservationReport(
         return buildString {
             appendLine("HunterTrip Tester — Phase 0.3 Passive Observation")
             appendLine("Exported: ${metadata.optString("export_timestamp")}")
-            appendLine("Observation started: ${startedAt ?: "not recorded"}")
-            appendLine("Observation ended: ${endedAt ?: "still running or not recorded"}")
+            appendLine("Observation session: ${observation.sessionId ?: "none"}")
+            appendLine("Observation state: ${observation.state} · export status: ${observation.exportStatus}")
+            appendLine("Observation started: ${observation.startedAt ?: "not started"}")
+            appendLine("Observation ended: ${observation.endedAt ?: if (observation.exportStatus == ObservationExportStatus.RUNNING) "still running" else "not recorded"}")
+            appendLine("Observation stop reason: ${observation.stopReason ?: "none"}")
             appendLine("Device: ${metadata.optString("manufacturer")} ${metadata.optString("model")}")
             appendLine("Android: ${metadata.optString("androidVersion")} · API ${metadata.optInt("android_api")}")
             appendLine("App version: ${metadata.optString("applicationVersion")}")
@@ -41,14 +65,15 @@ class ObservationReport(
             appendLine("Selected device: ${metadata.optString("selectedDeviceName")} · ${metadata.optString("selectedDeviceAddress")}")
             appendLine("Remote client state: ${metadata.optString("connectionState", "not recorded")} · session ${metadata.optString("remoteClientSessionId", "none")}")
             appendLine("Local server state: ${metadata.optString("serverState", "not recorded")} · connected peers ${metadata.optInt("localServerConnectedPeerCount")}")
-            appendLine("Observation duration: ${metadata.optLong("observationDurationMs", metadata.optLong("observation_duration_ms"))}ms")
+            appendLine("Observation duration: ${observation.durationMs}ms${if (observation.exportStatus == ObservationExportStatus.NOT_STARTED) " (not started)" else ""}")
             appendLine("Observe only: true · application commands transmitted: false")
             appendLine("\nSummary:")
             summary.keys().asSequence().forEach { appendLine("- $it: ${summary.opt(it)}") }
             appendLine("\nREMOTE_CLIENT timeline (PHONE → TRIPPER POD role):")
             client.forEach { appendLine(it.toText()) }
             appendLine("\nLOCAL_SERVER timeline (TRIPPER POD → PHONE SERVER role):")
-            if (local.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) appendLine("NO_SERVER_WRITE_REQUESTS_OBSERVED")
+            if (observation.exportStatus == ObservationExportStatus.NOT_STARTED) appendLine("SERVER_WRITE_REQUEST_COUNT_NOT_MEASURED: OBSERVATION_NOT_STARTED")
+            else if (observationEvents.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) appendLine("NO_SERVER_WRITE_REQUESTS_OBSERVED")
             local.forEach { appendLine(it.toText()) }
             appendLine("\nCombined chronological timeline:")
             events.forEach { appendLine(it.toText()) }
@@ -56,7 +81,21 @@ class ObservationReport(
     }
 
     private fun summary(all: List<DiagnosticEvent>): JSONObject {
+        val windowEvents = observationEvents
+        val incomingWrites = windowEvents.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }
+        val incomingReads = windowEvents.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" }
+        val descriptorWrites = windowEvents.count { it.eventType == "SERVER_DESCRIPTOR_WRITE_REQUEST" }
+        val descriptorReads = windowEvents.count { it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" }
+        val notifications = windowEvents.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" }
         val result = JSONObject()
+            .put("observation_session_id", observation.sessionId ?: JSONObject.NULL)
+            .put("observation_state", observation.state.name)
+            .put("observation_status", observation.exportStatus.name)
+            .put("observation_started_at", observation.startedAt ?: JSONObject.NULL)
+            .put("observation_ended_at", observation.endedAt ?: JSONObject.NULL)
+            .put("observation_duration_ms", observation.durationMs)
+            .put("observation_stop_reason", observation.stopReason ?: JSONObject.NULL)
+            .put("local_server_advertising", false)
             .put("tripper_pod_discovered", all.any { it.eventType == "SCAN_RESULT" && (it.peerName.equals("RE_DISP", true) || it.peerAddress.equals("00:60:37:59:FD:51", true)) })
             .put("remote_gatt_connection_successful", all.any { it.eventType == "REMOTE_CLIENT_CONNECTED" })
             .put("service_discovery_successful", all.any { it.eventType == "REMOTE_SERVICE_DISCOVERY_SUCCEEDED" })
@@ -64,19 +103,27 @@ class ObservationReport(
             .put("expected_characteristic_found", all.any { it.eventType == "REMOTE_EXPECTED_CHARACTERISTIC_FOUND" })
             .put("local_gatt_server_ready", all.any { it.eventType == "LOCAL_SERVER_READY" })
             .put("local_server_reported_peer_connection", all.any { it.eventType == "SERVER_CLIENT_CONNECTED" })
-            .put("incoming_server_write_requests_observed", all.any { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
-            .put("incoming_server_write_request_count", all.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
-            .put("incoming_server_read_requests_observed", all.any { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
-            .put("incoming_server_read_request_count", all.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
-            .put("remote_notifications_received", all.any { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
-            .put("remote_notification_count", all.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
+            .put("incoming_server_write_requests_observed", incomingWrites > 0)
+            .put("incoming_server_write_request_count", incomingWrites)
+            .put("incoming_server_read_requests_observed", incomingReads + descriptorReads > 0)
+            .put("incoming_server_read_request_count", incomingReads)
+            .put("incoming_descriptor_write_count", descriptorWrites)
+            .put("incoming_descriptor_read_count", descriptorReads)
+            .put("remote_notifications_received", notifications > 0)
+            .put("remote_notification_count", notifications)
             .put("expected_characteristic_property_0x04", all.lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "confirmed" else "different_properties:$it" } ?: "not_observed")
-        if (all.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) result.put("server_write_observation", "NO_SERVER_WRITE_REQUESTS_OBSERVED")
+        result.put("server_write_observation", when {
+            observation.exportStatus == ObservationExportStatus.NOT_STARTED -> "OBSERVATION_NOT_STARTED; REQUEST_COUNT_NOT_MEASURED"
+            incomingWrites == 0 -> "NO_SERVER_WRITE_REQUESTS_OBSERVED"
+            else -> "SERVER_WRITE_REQUESTS_OBSERVED"
+        })
         result.put("application_commands_transmitted", false)
         return result
     }
 
     private fun eventArray(list: List<DiagnosticEvent>) = JSONArray().also { out -> list.forEach { out.put(it.toJson()) } }
+
+    private fun latestSession(role: ObservationRole): String? = events.lastOrNull { it.role == role && it.sessionId != null }?.sessionId
 
     private fun DiagnosticEvent.toText(): String = buildString {
         append("[$timestamp +${elapsedMs}ms] ${role.name} $eventType")

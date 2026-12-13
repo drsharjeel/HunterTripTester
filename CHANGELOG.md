@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.1 patch to the existing 0.3 release
+
+This is a patch to the existing GitHub release `v0.3`, not a new `v0.3.1` release/tag. The app version is `0.3.1`; the existing release notes and downloadable APK/source assets are to be updated to identify this patch.
+
+- Traced the missing timestamp report to a user-started logger call combined with Activity-scoped observation state and no durable state transition model. A missing `OBSERVATION_STARTED` event means the logger used for export was never started; the provided summary cannot distinguish a missed Start press from Activity recreation.
+- Replaced the Activity Boolean/timer as the source of truth with a synchronized session state machine: `IDLE`, `STARTING`, `OBSERVING`, `STOPPING`, `COMPLETED`, `INTERRUPTED`, and `FAILED`.
+- Added unique observation IDs, ISO-8601 UTC timestamps, `SystemClock.elapsedRealtime()` measurements, duration and stop/failure reasons. Duplicate starts/stops and stale timer callbacks are rejected.
+- Gated Start on the discovered Tripper characteristic. Stopping observation does not disconnect the remote client. Remote-client loss marks an active window interrupted and preserves its collected timeline.
+- Retained the logger across Activity configuration recreation where Android supports it; BLE teardown on recreation is recorded as an interruption. Process death still loses the in-memory timeline.
+- Added explicit `NOT_STARTED`, `RUNNING`, `COMPLETED`, `INTERRUPTED`, and `FAILED` export statuses and observation-window-only write/read/descriptor/notification counts.
+- Audited dual-role behavior: prior user-supplied callbacks are 34 ms apart for the same address, but no disconnect timeline or server requests were supplied. Source inspection found local service registration but no phone advertising implementation. No reverse-connection or application-level communication claim is made.
+- Kept the application command guard in place. No remote reads, CCCD writes, notifications enablement, advertising, reconnect loops, or application-level commands were added.
+- Added the 90-second passive test flow in `PHASE_0_3_1_HARDWARE_TEST_GUIDE.md` and deterministic fake-clock lifecycle/export tests.
+
+### Verification
+
+- `.\gradlew.bat test --no-daemon` — passed, 47 JVM test methods in Debug and 47 in Release (94 executions; no failures).
+- `.\gradlew.bat assembleDebug --no-daemon` — passed; APK signature verified with v1 and v2 schemes.
+- No emulator, phone, or Tripper Pod test was performed for this patch.
+
 ## 0.3 — Passive GATT observation and protocol characterization
 
 - Added an immutable event model with event IDs, wall-clock timestamps, monotonic elapsed times, role, session IDs, connection generations, peer identity, status, structured metadata, and immutable payload hex.

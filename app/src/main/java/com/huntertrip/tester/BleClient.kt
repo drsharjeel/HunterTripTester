@@ -24,9 +24,11 @@ class BleClient(
     private var peerAddress: String? = null
     private var peerName: String? = null
     private val sessionPeers = LinkedHashMap<Long, Pair<String?, String?>>()
+    private val callbackDeduper = CallbackDeduper()
     private val handler = Handler(Looper.getMainLooper())
     val currentGeneration get() = sessions.currentSession
     val currentSessionId get() = "REMOTE-${sessions.currentSession.toString().padStart(3, '0')}"
+    val isConnected get() = connectedSession && gatt != null
     private fun isCurrent(session: Long, candidate: BluetoothGatt) = sessions.accepts(session) && candidate === gatt
     private fun event(type: String, description: String, session: Long, status: Int? = null, metadata: Map<String, String> = emptyMap(), payload: ByteArray? = null) {
         val (address, name) = synchronized(sessionPeers) { sessionPeers[session] ?: (null to null) }
@@ -130,23 +132,23 @@ class BleClient(
             @Deprecated("Legacy Android callback")
             override fun onCharacteristicChanged(candidate: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
                 if (!isCurrent(session, candidate) || !connectedSession) { event("REMOTE_CLIENT_STALE_CALLBACK_IGNORED", "Old GATT notification callback ignored", session, metadata = mapOf("callback" to "notification", "current_generation" to sessions.currentSession.toString())); return }
-                recordNotification(session, characteristic, characteristic.value?.copyOf() ?: ByteArray(0))
+                recordNotification(session, characteristic, characteristic.value?.copyOf() ?: ByteArray(0), "legacy")
             }
 
             override fun onCharacteristicChanged(candidate: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
                 if (!isCurrent(session, candidate) || !connectedSession) { event("REMOTE_CLIENT_STALE_CALLBACK_IGNORED", "Old GATT notification callback ignored", session, metadata = mapOf("callback" to "notification", "current_generation" to sessions.currentSession.toString())); return }
-                recordNotification(session, characteristic, value.copyOf())
+                recordNotification(session, characteristic, value.copyOf(), "api33")
             }
 
             @Deprecated("Legacy Android callback")
             override fun onCharacteristicRead(candidate: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
                 if (!isCurrent(session, candidate) || !connectedSession) { event("REMOTE_CLIENT_STALE_CALLBACK_IGNORED", "Old GATT read callback ignored", session, status, mapOf("callback" to "characteristic_read", "current_generation" to sessions.currentSession.toString())); return }
-                event("REMOTE_CLIENT_READ_CALLBACK", "Read callback observed; this app does not initiate reads", session, status, mapOf("characteristic_uuid" to characteristic.uuid.toString()), characteristic.value?.copyOf())
+                recordReadCallback(session, characteristic, status, characteristic.value?.copyOf(), "legacy")
             }
 
             override fun onCharacteristicRead(candidate: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
                 if (!isCurrent(session, candidate) || !connectedSession) { event("REMOTE_CLIENT_STALE_CALLBACK_IGNORED", "Old GATT read callback ignored", session, status, mapOf("callback" to "characteristic_read", "current_generation" to sessions.currentSession.toString())); return }
-                event("REMOTE_CLIENT_READ_CALLBACK", "Read callback observed; this app does not initiate reads", session, status, mapOf("characteristic_uuid" to characteristic.uuid.toString()), value.copyOf())
+                recordReadCallback(session, characteristic, status, value.copyOf(), "api33")
             }
         }
         return try {
@@ -161,11 +163,21 @@ class BleClient(
         }
     }
 
-    private fun recordNotification(session: Long, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+    private fun recordNotification(session: Long, characteristic: BluetoothGattCharacteristic, value: ByteArray, callbackApi: String) {
         val copy = value.copyOf()
+        val fingerprint = "notification:$session:${characteristic.uuid}:${PayloadHex.encode(copy)}"
+        if (!callbackDeduper.firstWithin(fingerprint, SystemClock.elapsedRealtime())) return
         log("GATT_NOTIFICATION", "RX", "uuid=${characteristic.uuid} bytes=${PacketEncoder.hex(copy)}")
         event("REMOTE_NOTIFICATION_RECEIVED", "Notification callback received; payload not decoded", session,
-            metadata = mapOf("characteristic_uuid" to characteristic.uuid.toString(), "payload_length" to copy.size.toString(), "payload_state" to PayloadHex.state(copy)), payload = copy)
+            metadata = mapOf("characteristic_uuid" to characteristic.uuid.toString(), "payload_length" to copy.size.toString(), "payload_state" to PayloadHex.state(copy), "callback_api" to callbackApi), payload = copy)
+    }
+
+    private fun recordReadCallback(session: Long, characteristic: BluetoothGattCharacteristic, status: Int, value: ByteArray?, callbackApi: String) {
+        val copy = value?.copyOf()
+        val fingerprint = "read:$session:${characteristic.uuid}:$status:${PayloadHex.encode(copy)}"
+        if (!callbackDeduper.firstWithin(fingerprint, SystemClock.elapsedRealtime())) return
+        event("REMOTE_CLIENT_READ_CALLBACK", "Read callback observed; this app does not initiate reads", session, status,
+            mapOf("characteristic_uuid" to characteristic.uuid.toString(), "callback_api" to callbackApi), copy)
     }
 
     @Suppress("DEPRECATION")

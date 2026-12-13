@@ -1,8 +1,8 @@
 # HunterTrip Tester
 
-**Version 0.3 · Passive BLE observation and protocol characterization**
+**Version 0.3.1 patch to the existing v0.3 release · Passive BLE observation lifecycle repair**
 
-HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. Phase 0.3 adds separate remote-client and local-server timelines, passive GATT service inspection, incoming local-server request capture, raw payload export, and a hard application-write prohibition.
+HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. The v0.3 release adds separate remote-client and local-server timelines, passive GATT service inspection, incoming local-server request capture, raw payload export, and a hard application-write prohibition. The v0.3.1 patch repairs observation session lifecycle, elapsed time and report status handling; it updates the existing v0.3 release rather than creating a separate release tag.
 
 > Community reverse-engineering utility; not an official Royal Enfield product or protocol specification. This phase does not send commands, read remote characteristics, enable notifications, advertise the phone's local service, or automatically reconnect. Physical compatibility and protocol behavior must be tested on a powered Pod while the motorcycle is parked.
 
@@ -21,6 +21,10 @@ HunterTrip Tester is an experimental Android BLE diagnostic app for observing th
 
 Open **Passive Observation** from the dashboard. The screen shows the Bluetooth adapter and scan state, selected device, remote GATT connection and discovery state, local server readiness and peer count, incoming read/write counts, last request time, a role-labeled event timeline, and a raw payload inspector with copy action.
 
+Connect to the selected device and wait for the expected service/characteristic discovery before **START OBSERVATION** becomes available. Starting creates an observation session with a unique ID, UTC start time and Android monotonic start time. The timer advances from `SystemClock.elapsedRealtime()`, not wall-clock changes. Stop records its own timestamp, duration and reason without disconnecting the remote GATT client. A remote-client disconnect interrupts the observation and preserves events captured before it. Duplicate starts/stops are ignored, and each timer is tied to its session ID.
+
+Exports distinguish `NOT_STARTED`, `RUNNING`, `COMPLETED`, `INTERRUPTED` and `FAILED`. A never-started report may have null start/end timestamps and zero duration, but is explicitly labeled `NOT_STARTED`; a completed zero-request observation has valid timestamps, a nonzero or measured duration, and `COMPLETED`. Configuration changes retain the logger/session object when Android provides a non-configuration instance; because the BLE objects are Activity-owned and closed during recreation, a running session is marked `INTERRUPTED` with its reason rather than silently presented as continuous. Process death cannot preserve the in-memory event list.
+
 Timeline role labels:
 
 - **PHONE → TRIPPER POD** means an event from the phone's remote GATT client role.
@@ -38,9 +42,9 @@ The phone local GATT server separately records initialization, registration requ
 
 ## Diagnostic exports
 
-Use **Export TXT + JSON** and review both files before sharing. Exports contain app/device/Android/adapter/scan state; selected and discovered device metadata; remote-client, local-server, and combined timelines; peer/session generations; discovery metadata; callback statuses; incoming payload hex; observation start/end/duration; and a summary of discovery, connection, expected UUIDs, local-server state, request/notification observations, and the known `0x04` property.
+Use **Export TXT + JSON** and review both files before sharing. Exports contain app/device/Android/adapter/scan state; selected and discovered device metadata; remote-client, local-server, and combined timelines; peer/session generations; discovery metadata; callback statuses; incoming payload hex; observation session, lifecycle state, explicit status, UTC timestamps, monotonic start/end values, duration and stop reason; plus request/notification counts and connection role states.
 
-The JSON root contains `metadata`, `summary`, `remote_client_timeline`, `local_server_timeline`, and `combined_timeline`. Each event has an ID, ISO timestamp, monotonic elapsed time, role, event type, session ID, connection generation, peer, status, description, structured metadata, and optional raw payload hex. If no server writes occurred, the report says `NO_SERVER_WRITE_REQUESTS_OBSERVED`; it does not call that a protocol failure. The exported `application_commands_transmitted` value is `false`.
+The JSON root contains `metadata`, `summary`, `remote_client_timeline`, `local_server_timeline`, and `combined_timeline`. Each event has an ID, ISO timestamp, monotonic elapsed time, role, event type, connection session ID, observation session ID/elapsed time when inside a user-started window, connection generation, peer, status, description, structured metadata, and optional raw payload hex. If no server writes occurred, the report says `NO_SERVER_WRITE_REQUESTS_OBSERVED`; it does not call that a protocol failure. The exported `application_commands_transmitted` value is `false`.
 
 ## Known Tripper Pod identifiers
 
@@ -95,4 +99,4 @@ Follow [PHASE_0_3_HARDWARE_TEST_GUIDE.md](PHASE_0_3_HARDWARE_TEST_GUIDE.md). Do 
 
 ## Verification status
 
-The unit suite and debug build results are recorded in [PHASE_0_3_IMPLEMENTATION_REPORT.md](PHASE_0_3_IMPLEMENTATION_REPORT.md). A successful JVM test/build is not physical BLE verification. No claim of a fresh emulator, OnePlus CPH2613, or Tripper Pod test is made here.
+The v0.3 baseline results are in [PHASE_0_3_IMPLEMENTATION_REPORT.md](PHASE_0_3_IMPLEMENTATION_REPORT.md); the v0.3.1 patch results are in [PHASE_0_3_1_IMPLEMENTATION_REPORT.md](PHASE_0_3_1_IMPLEMENTATION_REPORT.md). See [PHASE_0_3_1_ROOT_CAUSE_REPORT.md](PHASE_0_3_1_ROOT_CAUSE_REPORT.md) for the v0.3 lifecycle audit and [PHASE_0_3_1_HARDWARE_TEST_GUIDE.md](PHASE_0_3_1_HARDWARE_TEST_GUIDE.md) for the repaired 90-second procedure. A successful JVM test/build is not physical BLE verification.

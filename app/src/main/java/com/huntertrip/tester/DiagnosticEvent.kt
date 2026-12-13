@@ -68,9 +68,18 @@ object ObserveOnlyCommandGuard {
 /** Request IDs are scoped to a server session. Protects against duplicate overload dispatch. */
 class CallbackDeduper {
     private val seen = LinkedHashSet<String>()
+    private val recent = LinkedHashMap<String, Long>()
     @Synchronized fun first(key: String): Boolean {
         if (!seen.add(key)) return false
         while (seen.size > 512) seen.remove(seen.first())
+        return true
+    }
+    /** De-duplicates old/API-33 overload dispatches while allowing later identical BLE values through. */
+    @Synchronized fun firstWithin(key: String, elapsedRealtimeMs: Long, duplicateWindowMs: Long = 1L): Boolean {
+        val previous = recent[key]
+        if (previous != null && elapsedRealtimeMs - previous <= duplicateWindowMs) return false
+        recent[key] = elapsedRealtimeMs
+        while (recent.size > 512) recent.remove(recent.keys.first())
         return true
     }
 }

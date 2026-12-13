@@ -1,5 +1,47 @@
 # Phase 0.3 Implementation Report
 
+## Phase 0.3.1 patch addendum for the existing v0.3 release
+
+This patch updates the existing GitHub release `v0.3`; it does not create a separate release/tag. The APK's application version is 0.3.1, while the public release remains v0.3 and its notes/assets identify this patch.
+
+### Root cause
+
+The Start button was wired directly to `DiagnosticLogger.startObservation()`, which set timestamps synchronously. Export used that same logger. Therefore null start/end timestamps and repeated `observation_elapsed_ms=not_started` mean the logger instance used by export never received a start call. The source had no log/state check to tell a missed Start press from replacement of the Activity/logger during recreation. The logger, event history, Activity running Boolean, and UI-only timer were Activity-scoped; a recreated Activity built a fresh, empty logger. See [PHASE_0_3_1_ROOT_CAUSE_REPORT.md](PHASE_0_3_1_ROOT_CAUSE_REPORT.md) for the complete call-path trace and exact limits of what the supplied export summary can prove.
+
+### Patch summary
+
+- Added `ObservationSessionController` with `IDLE`, `STARTING`, `OBSERVING`, `STOPPING`, `COMPLETED`, `INTERRUPTED`, and `FAILED` lifecycle states; unique observation session IDs; ISO-8601 UTC timestamps; and monotonic elapsed-realtime duration.
+- Removed the Activity Boolean as the source of truth. Start is enabled only after remote connection and expected characteristic discovery. The live timer is bound to the current observation ID; duplicate start/stop and stale timer callbacks are ignored.
+- Stop records a reason and leaves the remote GATT connection alone. Remote-client loss interrupts the active session. Local GATT server registration failure marks an active session failed.
+- Retains the diagnostic logger/timeline over Activity configuration recreation where Android supports a non-configuration instance. BLE teardown is preserved in the event log and an active run is marked interrupted with its reason. Android process death still loses this in-memory timeline.
+- JSON/TXT exports distinguish `NOT_STARTED`, `RUNNING`, `COMPLETED`, `INTERRUPTED`, and `FAILED`; include timestamps, monotonic start/end, duration, stop reason, role session IDs/states and peer count; and count requests/notifications only inside the observation session. A never-started export says request counts were not measured instead of claiming none arrived.
+- Added de-duplication for same-instant legacy/API 33 client callback overload dispatch while allowing later identical payload callbacks through. Existing server request deduplication remains keyed by server session and request ID.
+- App version set to `0.3.1` (version code 4). Protocol constants and CRC behavior remain unchanged. No application-level command path was enabled.
+
+### Dual-role investigation
+
+The user-supplied v0.3 hardware evidence reports `SERVER_CLIENT_CONNECTED` at `08:51:13.039Z` and `REMOTE_CLIENT_CONNECTED` at `08:51:13.073Z`, both for `00:60:37:59:FD:51` / `RE_DISP`. Those are distinct local-server and remote-client callback events 34 ms apart. The provided evidence does not include disconnect times or subsequent server requests, so it cannot establish how long the connections overlapped or prove application-level bidirectional communication. Static code inspection finds no phone advertising implementation: the app opens a local GATT server and registers its service, but does not call `BluetoothLeAdvertiser.startAdvertising()`. Why Android reported the same address in both roles remains unknown.
+
+### Safety and evidence
+
+- Static source review: completed for the Activity-to-logger/export lifecycle, both GATT role callbacks, callback deduplication, guard, and advertising code path.
+- Observe-only: application queue admission and `BleClient.write()` remain blocked; `application_commands_transmitted` remains hard-coded `false`. No remote reads, CCCD writes, local service advertising, reconnect loop, or application-level response was added.
+- `.\gradlew.bat test --no-daemon`: passed, **47 JVM test methods in Debug and 47 in Release** (94 executions; 0 failures/errors). Tests use fake monotonic clocks for session lifecycle/duration; no sleep-based timing tests were added.
+- `.\gradlew.bat assembleDebug --no-daemon`: passed.
+- APK signature: `apksigner verify --verbose` passed for v1 and v2; one signer.
+- Emulator: not tested. Physical Android phone: not tested for this patch. Actual Tripper Pod: not tested for this patch. The event times above are user-supplied v0.3 evidence, not a v0.3.1 hardware result.
+
+### APK
+
+- Gradle path: `app/build/outputs/apk/debug/app-debug.apk`
+- Size: 2,624,642 bytes
+- SHA-256: `F78DF0B12CC05C9E84801EB2C9491F52F0F715D8C3A930FE575DE0D74E85AB1F`
+- Next hardware validation: follow [PHASE_0_3_1_HARDWARE_TEST_GUIDE.md](PHASE_0_3_1_HARDWARE_TEST_GUIDE.md), then review the exported 90-second observation before interpreting the request counts.
+
+---
+
+The following sections preserve the original Phase 0.3 baseline report.
+
 ## A. Implementation summary
 
 Phase 0.3 adds passive event observation, a dedicated UI, incoming local GATT request capture, structured TXT/JSON reports, and enforcement that prevents application-level packet transmission.

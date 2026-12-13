@@ -12,7 +12,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -70,8 +69,8 @@ class MainActivity : Activity() {
     private var passivePayloadHex: String? = null
     private var passiveObservationValue: TextView? = null
     private var passiveObservationTicker: Runnable? = null
-    private var passiveObservationStartedAt = 0L
-    private var passiveObservationActive = false
+    private var startObservationButton: Button? = null
+    private var stopObservationButton: Button? = null
     private var selectedDevice: BluetoothDevice? = null
     private var characteristic: BluetoothGattCharacteristic? = null
     private val queue = SessionWriteQueue<ByteArray> { ObserveOnlyCommandGuard.mayEnqueueApplicationCommand() }
@@ -92,7 +91,15 @@ class MainActivity : Activity() {
         btManager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
         adapter = btManager.adapter
         buildDashboard()
-        logger = DiagnosticLogger(this) { line -> runOnUiThread { appendLog(line); renderPassiveTimeline() } }
+        @Suppress("DEPRECATION")
+        val retainedLogger = lastNonConfigurationInstance as? DiagnosticLogger
+        logger = retainedLogger
+            ?: DiagnosticLogger(applicationContext) { }
+        logger.bindChanged { line -> runOnUiThread {
+            if (::recentLog.isInitialized) appendLog(line)
+            renderPassiveTimeline()
+            updateObservationUi()
+        } }
         connection = ConnectionManager { state -> runOnUiThread { renderConnection(state.name) } }
         scanner = BleScanner(adapter, { category, direction, details -> logger.note(category, "$direction ${details.orEmpty()}") },
             { state, count, remaining -> runOnUiThread { renderScan(state, count, remaining) } },
@@ -112,14 +119,26 @@ class MainActivity : Activity() {
                     else if (connection.state != ConnectionManager.State.DISCONNECTED) safeTransition(ConnectionManager.State.DISCONNECTED)
                     characteristic = null
                 }
+                updateObservationUi()
                 if (category == "SERVICES_DISCOVERED") connectionValue.text = if (details?.contains("status=0") == true) "Service discovery complete · checking Tripper service" else "Service discovery failed · $details"
                 if (category == "TARGET_CHARACTERISTIC_MISSING" || category == "TARGET_SERVICE_MISSING") connectionValue.text = "Connected, but Tripper service was not found"
             }
-        }, servicesReady = { _, ch -> runOnUiThread { characteristic = ch; if (::connectionValue.isInitialized) connectionValue.text = "Connected · Tripper service ready · observe only"; updatePassiveOverview() } }, observe = { event -> logger.record(event) })
+        }, servicesReady = { _, ch -> runOnUiThread { characteristic = ch; if (::connectionValue.isInitialized) connectionValue.text = "Connected · Tripper service ready · observe only"; updatePassiveOverview(); updateObservationUi() } }, observe = { event ->
+            logger.record(event)
+            if ((event.eventType == "REMOTE_CLIENT_DISCONNECTED" || event.eventType == "REMOTE_CLIENT_CONNECTION_FAILED") && logger.observationSnapshot().state == ObservationState.OBSERVING) {
+                logger.interruptObservation("remote_client_disconnected")
+                runOnUiThread { stopObservationTicker(); updateObservationUi() }
+            }
+        })
         server = BleServer(this, { category, direction, details -> logger.note(category, "$direction ${details.orEmpty()}") }, changed = { state, message ->
             runOnUiThread {
                 if (::serverValue.isInitialized) { serverValue.text = message; serverValue.setTextColor(stateColor(state)) }
                 updatePassiveOverview()
+                if (state == GattServerReadiness.State.FAILED && logger.observationSnapshot().state == ObservationState.OBSERVING) {
+                    logger.failObservation("local_gatt_server_failed")
+                    stopObservationTicker()
+                }
+                updateObservationUi()
                 when (state) {
                     GattServerReadiness.State.OPENING, GattServerReadiness.State.REGISTERING -> { if (::serverButton.isInitialized) { serverButton.text = "REGISTERING PHONE SERVICE…"; serverButton.isEnabled = false }; if (::guidedButton.isInitialized) { guidedButton.text = "WAITING FOR PHONE SERVICE…"; guidedButton.isEnabled = false } }
                     GattServerReadiness.State.READY -> { if (::serverButton.isInitialized) { serverButton.text = "CLOSE PHONE SERVICE"; serverButton.isEnabled = true }; if (::guidedButton.isInitialized) { guidedStage = 3; guidedButton.text = "START 30-SECOND SCAN"; guidedButton.isEnabled = true; guidedStatus.text = "Phone-side diagnostic service is ready. Continue with a short scan." } }
@@ -130,7 +149,7 @@ class MainActivity : Activity() {
         }, observe = { event -> logger.record(event) })
         refreshReadiness()
         if (missingPermissions().isNotEmpty()) requestBluetoothPermissions()
-        logger.add("APP_START", "", "version=0.3 observeOnly=true applicationCommandsTransmitted=false")
+        logger.add("APP_START", "", "version=${appVersion()} observeOnly=true applicationCommandsTransmitted=false")
     }
 
     private fun buildDashboard() {
@@ -140,7 +159,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         page.addView(text("HUNTERTRIP TESTER", 23, colors.text, true))
-        page.addView(text("VERSION 0.3  ·  PASSIVE BLE OBSERVATION", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
+        page.addView(text("VERSION 0.3.1  ·  PASSIVE BLE OBSERVATION", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
         page.addView(button("OPEN PASSIVE OBSERVATION", true) { buildPassiveObservationScreen() })
 
         val hero = card(page, colors.panelRaised)
@@ -220,7 +239,7 @@ class MainActivity : Activity() {
         scroll.addView(page); setContentView(scroll)
         page.addView(button("← BACK TO DASHBOARD", false) { buildDashboard() })
         page.addView(text("PASSIVE OBSERVATION", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(2)) })
-        page.addView(text("v0.3 · no application-level commands, automatic reads, notification subscriptions, or reconnect loops", 12, colors.good, true))
+        page.addView(text("v0.3.1 patch · no application-level commands, automatic reads, notification subscriptions, or reconnect loops", 12, colors.good, true))
         page.addView(text("Role labels describe which Android GATT endpoint received the callback; they do not prove application-level data direction.", 12, colors.muted).apply { setPadding(0, dp(6), 0, dp(14)) })
 
         section(page, "CONNECTION OVERVIEW", "Live state of the BLE adapter, scan, remote client and phone-side local server.")
@@ -231,8 +250,8 @@ class MainActivity : Activity() {
 
         section(page, "OBSERVATION CONTROLS", "Starting observation opens the local GATT server if needed. No advertising or Pod state changes are initiated.")
         val controls = card(page)
-        controls.addView(button("START OBSERVATION", true) { startPassiveObservation() })
-        controls.addView(button("STOP OBSERVATION", false) { stopPassiveObservation() })
+        startObservationButton = button("START OBSERVATION", true) { startPassiveObservation() }.also(controls::addView)
+        stopObservationButton = button("STOP OBSERVATION", false) { stopPassiveObservation() }.also(controls::addView)
         controls.addView(button("START 30-SECOND SCAN", false) { startScan() })
         controls.addView(button("STOP SCAN", false) { scanner.stop() })
         controls.addView(button("OPEN PHONE GATT SERVER", false) { openServer() })
@@ -273,34 +292,69 @@ class MainActivity : Activity() {
         section(page, "ROLE-SEPARATED EVENT TIMELINE", "Newest callback entries appear below. The combined export preserves chronological ordering.")
         passiveTimeline = text("No observation events yet.", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         card(page).addView(passiveTimeline)
-        updatePassiveOverview(); renderPassiveTimeline()
+        updatePassiveOverview(); renderPassiveTimeline(); updateObservationUi()
     }
 
     private fun startPassiveObservation() {
         if (!ensurePermissions()) return
         if (adapter?.isEnabled != true) { showBluetoothHelp(); return }
-        if (!passiveObservationActive) {
-            logger.startObservation(); passiveObservationActive = true; passiveObservationStartedAt = SystemClock.elapsedRealtime()
-            logger.record(ObservationEventInput(ObservationRole.APP, "OBSERVE_ONLY_SAFETY_STATE", description = "Observe-only enabled; application_commands_transmitted=false"))
-            if (server.state == GattServerReadiness.State.IDLE || server.state == GattServerReadiness.State.FAILED) server.open(btManager)
-            val ticker = object : Runnable { override fun run() {
-                if (!passiveObservationActive) return
-                val seconds = (SystemClock.elapsedRealtime() - passiveObservationStartedAt) / 1000
-                passiveObservationValue?.text = "Observation active · ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')} · commands transmitted: 0"
-                mainHandler.postDelayed(this, 1000)
-            } }
-            passiveObservationTicker = ticker; mainHandler.post(ticker)
+        if (characteristic == null || connection.state != ConnectionManager.State.CONNECTED) {
+            toast("Connect to RE_DISP and wait for service discovery before starting observation")
+            return
         }
+        if (!logger.startObservation()) { toast("Observation is already running"); return }
+        logger.record(ObservationEventInput(ObservationRole.APP, "OBSERVE_ONLY_SAFETY_STATE", logger.observationSnapshot().sessionId,
+            description = "Observe-only enabled; application_commands_transmitted=false"))
+        if (server.state == GattServerReadiness.State.IDLE || server.state == GattServerReadiness.State.FAILED) server.open(btManager)
+        startObservationTicker()
+        updateObservationUi()
         updatePassiveOverview()
     }
 
     private fun stopPassiveObservation() {
-        if (!passiveObservationActive) { toast("Observation is not active"); return }
-        passiveObservationActive = false
-        passiveObservationTicker?.let(mainHandler::removeCallbacks); passiveObservationTicker = null
-        logger.stopObservation()
+        if (!logger.stopObservation()) { toast("Observation is not running"); return }
+        stopObservationTicker()
+        updateObservationUi()
         if (scanner.state == ScannerStateManager.State.SCANNING) scanner.stop()
         updatePassiveOverview(); renderPassiveTimeline()
+    }
+
+    private fun startObservationTicker() {
+        stopObservationTicker()
+        val sessionId = logger.observationSnapshot().sessionId ?: return
+        val ticker = object : Runnable {
+            override fun run() {
+                val snapshot = logger.observationSnapshot()
+                if (snapshot.state != ObservationState.OBSERVING || snapshot.sessionId != sessionId) return
+                updateObservationUi()
+                mainHandler.postDelayed(this, 1000)
+            }
+        }
+        passiveObservationTicker = ticker
+        mainHandler.post(ticker)
+    }
+
+    private fun stopObservationTicker() {
+        passiveObservationTicker?.let(mainHandler::removeCallbacks)
+        passiveObservationTicker = null
+    }
+
+    private fun updateObservationUi() {
+        if (!::logger.isInitialized) return
+        val snapshot = logger.observationSnapshot()
+        val running = snapshot.exportStatus == ObservationExportStatus.RUNNING
+        val totalSeconds = snapshot.durationMs / 1000
+        val elapsed = "${totalSeconds / 60}:${(totalSeconds % 60).toString().padStart(2, '0')}"
+        passiveObservationValue?.text = when (snapshot.exportStatus) {
+            ObservationExportStatus.NOT_STARTED -> "Observation not started · exports will say NOT_STARTED"
+            ObservationExportStatus.RUNNING -> "Observation running · $elapsed · session ${snapshot.sessionId} · commands transmitted: 0"
+            ObservationExportStatus.COMPLETED -> "Observation completed · $elapsed · ${snapshot.stopReason.orEmpty()}"
+            ObservationExportStatus.INTERRUPTED -> "Observation interrupted · $elapsed · ${snapshot.stopReason.orEmpty()}"
+            ObservationExportStatus.FAILED -> "Observation failed · ${snapshot.stopReason.orEmpty()}"
+        }
+        startObservationButton?.isEnabled = !running && characteristic != null && connection.state == ConnectionManager.State.CONNECTED
+        stopObservationButton?.isEnabled = running
+        if (!running) stopObservationTicker()
     }
 
     private fun updatePassiveOverview() {
@@ -702,16 +756,16 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         keepaliveOn = false
-        val wasObserving = passiveObservationActive
-        passiveObservationActive = false
-        passiveObservationTicker?.let(mainHandler::removeCallbacks); passiveObservationTicker = null
+        stopObservationTicker()
         if (::scanner.isInitialized) scanner.stop()
         if (::client.isInitialized) client.disconnect(force = true)
         if (::server.isInitialized) server.close()
         cancelQueuedWrites()
-        if (::logger.isInitialized && wasObserving) logger.stopObservation()
+        if (::logger.isInitialized) logger.interruptObservation(if (isChangingConfigurations) "activity_recreated" else "activity_destroyed")
         super.onDestroy()
     }
+
+    override fun onRetainNonConfigurationInstance(): Any? = if (::logger.isInitialized) logger else super.onRetainNonConfigurationInstance()
 
     companion object { private const val REQUEST_PERMISSIONS = 10 }
 }
