@@ -48,7 +48,7 @@ The code issues no characteristic/descriptor reads, no remote CCCD writes, no ad
 
 Standard output path: `app/build/outputs/apk/debug/app-debug.apk`.
 
-APK metadata: application ID `com.huntertrip.tester`, version code 3, version name `0.3`; 2,599,264 bytes; SHA-256 `AE135A794338FBAA517055A5DC16349E58FCC6F2006CE06A49AB03014C90F400`. APK signature verification reported v1 and v2 valid, one signer.
+APK metadata: application ID `com.huntertrip.tester`, version code 3, version name `0.3`; 2,592,380 bytes; SHA-256 `4C953CF690B662348B668D28E75DAF2D6FA028D4277FB6761250717076EEBFBC`. APK signature verification reported v1 and v2 valid, one signer.
 
 ## H. Remaining limitations
 

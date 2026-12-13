@@ -19,7 +19,7 @@ class DiagnosticLogger(private val context: Context, private val changed: (Strin
     val observationDurationMs: Long @Synchronized get() = if (observationStartNanos == null) observationDuration else ((System.nanoTime() - observationStartNanos!!) / 1_000_000L).coerceAtLeast(0)
 
     @Synchronized fun startObservation() {
-        timeline.start(); observationStartedAt = nowIso(); observationEndedAt = null; observationStartNanos = System.nanoTime(); observationDuration = 0L
+        observationStartedAt = nowIso(); observationEndedAt = null; observationStartNanos = System.nanoTime(); observationDuration = 0L
         record(ObservationEventInput(ObservationRole.APP, "OBSERVATION_STARTED", description = "Passive observation started; application commands are disabled"))
     }
 
@@ -39,7 +39,9 @@ class DiagnosticLogger(private val context: Context, private val changed: (Strin
     }
 
     @Synchronized fun record(input: ObservationEventInput) {
-        val event = timeline.add(input, nowIso())
+        val observationElapsed = observationStartNanos?.let { ((System.nanoTime() - it) / 1_000_000L).coerceAtLeast(0).toString() } ?: "not_started"
+        val recorded = input.copy(metadata = input.metadata + ("observation_elapsed_ms" to observationElapsed))
+        val event = timeline.add(recorded, nowIso())
         val payload = event.rawPayloadHex?.let { " payload=$it" }.orEmpty()
         changed("[${event.timestamp}] ${event.role.name} ${event.eventType} ${event.description}$payload".trim())
     }

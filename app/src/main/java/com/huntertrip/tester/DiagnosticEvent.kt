@@ -79,7 +79,6 @@ class ObservationTimeline {
     private val events = mutableListOf<DiagnosticEvent>()
     private var originNanos = System.nanoTime()
     private var nextId = 0L
-    @Synchronized fun start() { originNanos = System.nanoTime() }
     @Synchronized fun add(input: ObservationEventInput, timestamp: String): DiagnosticEvent {
         val event = DiagnosticEvent(
             eventId = "EVT-${++nextId}", timestamp = timestamp,

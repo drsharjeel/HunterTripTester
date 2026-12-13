@@ -37,6 +37,11 @@ class ObservationReport(
             appendLine("Android: ${metadata.optString("androidVersion")} · API ${metadata.optInt("android_api")}")
             appendLine("App version: ${metadata.optString("applicationVersion")}")
             appendLine("Bluetooth: ${metadata.optString("bluetoothState")} · scan: ${metadata.optString("scannerState")}")
+            appendLine("Permissions: ${metadata.optString("permissionState", "not recorded")}")
+            appendLine("Selected device: ${metadata.optString("selectedDeviceName")} · ${metadata.optString("selectedDeviceAddress")}")
+            appendLine("Remote client state: ${metadata.optString("connectionState", "not recorded")} · session ${metadata.optString("remoteClientSessionId", "none")}")
+            appendLine("Local server state: ${metadata.optString("serverState", "not recorded")} · connected peers ${metadata.optInt("localServerConnectedPeerCount")}")
+            appendLine("Observation duration: ${metadata.optLong("observationDurationMs", metadata.optLong("observation_duration_ms"))}ms")
             appendLine("Observe only: true · application commands transmitted: false")
             appendLine("\nSummary:")
             summary.keys().asSequence().forEach { appendLine("- $it: ${summary.opt(it)}") }
@@ -59,8 +64,11 @@ class ObservationReport(
         .put("local_gatt_server_ready", all.any { it.eventType == "LOCAL_SERVER_READY" })
         .put("local_server_reported_peer_connection", all.any { it.eventType == "SERVER_CLIENT_CONNECTED" })
         .put("incoming_server_write_requests_observed", all.any { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
+        .put("incoming_server_write_request_count", all.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
         .put("incoming_server_read_requests_observed", all.any { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
+        .put("incoming_server_read_request_count", all.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
         .put("remote_notifications_received", all.any { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
+        .put("remote_notification_count", all.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
         .put("expected_characteristic_property_0x04", all.lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "confirmed" else "different_properties:$it" } ?: "not_observed")
         .put("application_commands_transmitted", false)
         .also { out -> if (all.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) out.put("server_write_observation", "NO_SERVER_WRITE_REQUESTS_OBSERVED") }

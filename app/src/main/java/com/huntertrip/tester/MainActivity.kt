@@ -216,7 +216,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(colors.background) }
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(20), dp(28)); setBackgroundColor(colors.background) }
         scroll.addView(page); setContentView(scroll)
-        page.addView(button("← BACK TO DASHBOARD", false) { passiveObservationTicker?.let(mainHandler::removeCallbacks); buildDashboard() })
+        page.addView(button("← BACK TO DASHBOARD", false) { buildDashboard() })
         page.addView(text("PASSIVE OBSERVATION", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(2)) })
         page.addView(text("v0.3 · no application-level commands, automatic reads, notification subscriptions, or reconnect loops", 12, colors.good, true))
         page.addView(text("Role labels describe which Android GATT endpoint received the callback; they do not prove application-level data direction.", 12, colors.muted).apply { setPadding(0, dp(6), 0, dp(14)) })
@@ -690,10 +690,14 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         keepaliveOn = false
+        val wasObserving = passiveObservationActive
+        passiveObservationActive = false
+        passiveObservationTicker?.let(mainHandler::removeCallbacks); passiveObservationTicker = null
         if (::scanner.isInitialized) scanner.stop()
         if (::client.isInitialized) client.disconnect(force = true)
         if (::server.isInitialized) server.close()
         cancelQueuedWrites()
+        if (::logger.isInitialized && wasObserving) logger.stopObservation()
         super.onDestroy()
     }
 

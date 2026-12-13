@@ -195,7 +195,7 @@ class BleServer(
         } catch (e: RuntimeException) {
             log("SERVER_TRANSPORT_RESPONSE_FAILED", "", "operation=$operation error=${e.message}"); false
         }
-        emit("SERVER_TRANSPORT_RESPONSE_SENT", "Android GATT transport response only; no protocol response sent", peer, status,
+        emit(if (sent) "SERVER_TRANSPORT_RESPONSE_SENT" else "SERVER_TRANSPORT_RESPONSE_FAILED", "Android GATT transport response only; no protocol response sent", peer, status,
             mapOf("request_id" to requestId.toString(), "operation" to operation, "response_sent" to sent.toString()))
         log("SERVER_TRANSPORT_RESPONSE", "", "operation=$operation request=$requestId status=$status responseSent=$sent (transport-level only)")
     }
