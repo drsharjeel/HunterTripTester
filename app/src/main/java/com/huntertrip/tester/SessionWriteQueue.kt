@@ -1,14 +1,14 @@
 package com.huntertrip.tester
 
 /** Small session-bound queue. Cancelling invalidates callers holding the old token. */
-class SessionWriteQueue<T> {
+class SessionWriteQueue<T>(private val allowAdd: () -> Boolean = { true }) {
     private val values = ArrayDeque<T>()
     var session: Long = 0
         private set
     val isEmpty get() = values.isEmpty()
 
     fun add(session: Long, value: T): Boolean {
-        if (session != this.session) return false
+        if (!allowAdd() || session != this.session) return false
         values.addLast(value)
         return true
     }
@@ -24,4 +24,3 @@ class SessionWriteQueue<T> {
         return session
     }
 }
-

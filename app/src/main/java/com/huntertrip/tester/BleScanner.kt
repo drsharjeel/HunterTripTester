@@ -13,7 +13,8 @@ class BleScanner(
     private val log: (String, String, String?) -> Unit,
     private val changed: (ScannerStateManager.State, Int, Int) -> Unit,
     private val found: (ScanResult, ScannerStateManager.Device) -> Unit,
-    private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS
+    private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+    private val observe: (ObservationEventInput) -> Unit = {}
 ) {
     private val model = ScannerStateManager()
     private val handler = Handler(Looper.getMainLooper())
@@ -59,6 +60,8 @@ class BleScanner(
             scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
             model.scanning(id)
             log("SCAN_START", "", "state=${model.state} timeoutSeconds=${timeoutMillis / 1000}")
+            observe(ObservationEventInput(ObservationRole.APP, "SCAN_STARTED", "SCAN-${id.toString().padStart(3, '0')}", id,
+                description = "Foreground BLE scan started", metadata = mapOf("timeout_ms" to timeoutMillis.toString())))
             timeoutTask = Runnable { finishTimeout(id, callback) }.also { handler.postDelayed(it, timeoutMillis) }
             publish()
             true
@@ -94,6 +97,8 @@ class BleScanner(
         val mfg = result.scanRecord?.manufacturerSpecificData
         val raw = if (mfg == null) "" else (0 until mfg.size()).joinToString(" ") { i -> "${mfg.keyAt(i).toString(16)}:${PacketEncoder.hex(mfg.valueAt(i))}" }
         log("SCAN_RESULT", "RX", "${address} name=${item.name} rssi=${item.rssi} expectedService=${expected?.toString() ?: "unknown"} services=${services.joinToString()} mfg=$raw")
+        observe(ObservationEventInput(ObservationRole.APP, "SCAN_RESULT", "SCAN-${id.toString().padStart(3, '0')}", id, address, item.name,
+            description = "BLE advertisement observed", metadata = mapOf("rssi_dbm" to item.rssi.toString(), "advertised_service_uuids" to services.sorted().joinToString(","), "expected_service_advertised" to (expected?.toString() ?: "unknown"))))
         found(result, item)
         publish()
     }
@@ -115,6 +120,7 @@ class BleScanner(
         model.complete(id)
         timeoutTask = null
         log("SCAN_TIMEOUT", "", "state=${model.state} durationMs=${System.currentTimeMillis() - startedAt}")
+        observe(ObservationEventInput(ObservationRole.APP, "SCAN_COMPLETED", "SCAN-${id.toString().padStart(3, '0')}", id, description = "Scan completed at configured timeout"))
         publish()
     }
 
@@ -133,6 +139,7 @@ class BleScanner(
             activeCallback = null
             model.idle(id)
             log("SCAN_STOP", "", "state=${model.state} durationMs=${System.currentTimeMillis() - startedAt}")
+            observe(ObservationEventInput(ObservationRole.APP, "SCAN_STOPPED", "SCAN-${id.toString().padStart(3, '0')}", id, description = "Foreground scan stopped by user"))
             publish()
             true
         } catch (e: SecurityException) {
@@ -152,4 +159,3 @@ class BleScanner(
         const val TARGET_ADDRESS = "00:60:37:59:FD:51"
     }
 }
-
