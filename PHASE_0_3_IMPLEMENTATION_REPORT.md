@@ -38,7 +38,7 @@ The code issues no characteristic/descriptor reads, no remote CCCD writes, no ad
 ## F. Test and build results
 
 - Static code review: completed for the v0.2 baseline and v0.3 callback/policy/export paths.
-- `./gradlew.bat test`: passed. **34 JVM test methods per variant** (Debug and Release; 68 executions across both variants).
+- `./gradlew.bat test`: passed. **35 JVM test methods per variant** (Debug and Release; 70 executions across both variants).
 - `./gradlew.bat assembleDebug`: passed.
 - Emulator test: not performed; no emulator/device was attached to ADB.
 - Physical Android phone test: not performed for v0.3.
@@ -48,7 +48,7 @@ The code issues no characteristic/descriptor reads, no remote CCCD writes, no ad
 
 Standard output path: `app/build/outputs/apk/debug/app-debug.apk`.
 
-APK metadata: application ID `com.huntertrip.tester`, version code 3, version name `0.3`; 2,592,380 bytes; SHA-256 `4C953CF690B662348B668D28E75DAF2D6FA028D4277FB6761250717076EEBFBC`. APK signature verification reported v1 and v2 valid, one signer.
+APK metadata: application ID `com.huntertrip.tester`, version code 3, version name `0.3`; 2,594,401 bytes; SHA-256 `9F7FC053278E7E5DA7D5B6AB961DB25A72398E594867A003FAD1B46B89080AB2`. APK signature verification reported v1 and v2 valid, one signer.
 
 ## H. Remaining limitations
 

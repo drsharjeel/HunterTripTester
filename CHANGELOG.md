@@ -15,7 +15,7 @@
 
 ### Verification
 
-- `./gradlew.bat test` — passed; 34 JVM test methods in each Debug and Release variant (68 executions total).
+- `./gradlew.bat test` — passed; 35 JVM test methods in each Debug and Release variant (70 executions total).
 - `./gradlew.bat assembleDebug` — passed.
 - APK version metadata: application ID `com.huntertrip.tester`, version code 3, version name 0.3. APK signing verified with v1 and v2 schemes.
 - No fresh emulator, Android phone, or Tripper Pod test has been performed for v0.3.

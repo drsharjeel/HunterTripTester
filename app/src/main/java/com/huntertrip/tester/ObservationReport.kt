@@ -55,23 +55,26 @@ class ObservationReport(
         }
     }
 
-    private fun summary(all: List<DiagnosticEvent>) = JSONObject()
-        .put("tripper_pod_discovered", all.any { it.eventType == "SCAN_RESULT" && (it.peerName.equals("RE_DISP", true) || it.peerAddress.equals("00:60:37:59:FD:51", true)) })
-        .put("remote_gatt_connection_successful", all.any { it.eventType == "REMOTE_CLIENT_CONNECTED" })
-        .put("service_discovery_successful", all.any { it.eventType == "REMOTE_SERVICE_DISCOVERY_SUCCEEDED" })
-        .put("expected_service_found", all.any { it.eventType == "REMOTE_EXPECTED_SERVICE_FOUND" })
-        .put("expected_characteristic_found", all.any { it.eventType == "REMOTE_EXPECTED_CHARACTERISTIC_FOUND" })
-        .put("local_gatt_server_ready", all.any { it.eventType == "LOCAL_SERVER_READY" })
-        .put("local_server_reported_peer_connection", all.any { it.eventType == "SERVER_CLIENT_CONNECTED" })
-        .put("incoming_server_write_requests_observed", all.any { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
-        .put("incoming_server_write_request_count", all.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
-        .put("incoming_server_read_requests_observed", all.any { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
-        .put("incoming_server_read_request_count", all.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
-        .put("remote_notifications_received", all.any { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
-        .put("remote_notification_count", all.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
-        .put("expected_characteristic_property_0x04", all.lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "confirmed" else "different_properties:$it" } ?: "not_observed")
-        .put("application_commands_transmitted", false)
-        .also { out -> if (all.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) out.put("server_write_observation", "NO_SERVER_WRITE_REQUESTS_OBSERVED") }
+    private fun summary(all: List<DiagnosticEvent>): JSONObject {
+        val result = JSONObject()
+            .put("tripper_pod_discovered", all.any { it.eventType == "SCAN_RESULT" && (it.peerName.equals("RE_DISP", true) || it.peerAddress.equals("00:60:37:59:FD:51", true)) })
+            .put("remote_gatt_connection_successful", all.any { it.eventType == "REMOTE_CLIENT_CONNECTED" })
+            .put("service_discovery_successful", all.any { it.eventType == "REMOTE_SERVICE_DISCOVERY_SUCCEEDED" })
+            .put("expected_service_found", all.any { it.eventType == "REMOTE_EXPECTED_SERVICE_FOUND" })
+            .put("expected_characteristic_found", all.any { it.eventType == "REMOTE_EXPECTED_CHARACTERISTIC_FOUND" })
+            .put("local_gatt_server_ready", all.any { it.eventType == "LOCAL_SERVER_READY" })
+            .put("local_server_reported_peer_connection", all.any { it.eventType == "SERVER_CLIENT_CONNECTED" })
+            .put("incoming_server_write_requests_observed", all.any { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
+            .put("incoming_server_write_request_count", all.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
+            .put("incoming_server_read_requests_observed", all.any { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
+            .put("incoming_server_read_request_count", all.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" })
+            .put("remote_notifications_received", all.any { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
+            .put("remote_notification_count", all.count { it.eventType == "REMOTE_NOTIFICATION_RECEIVED" })
+            .put("expected_characteristic_property_0x04", all.lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "confirmed" else "different_properties:$it" } ?: "not_observed")
+        if (all.none { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }) result.put("server_write_observation", "NO_SERVER_WRITE_REQUESTS_OBSERVED")
+        result.put("application_commands_transmitted", false)
+        return result
+    }
 
     private fun eventArray(list: List<DiagnosticEvent>) = JSONArray().also { out -> list.forEach { out.put(it.toJson()) } }
 

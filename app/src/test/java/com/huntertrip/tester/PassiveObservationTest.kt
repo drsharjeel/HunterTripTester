@@ -90,6 +90,13 @@ class PassiveObservationTest {
         assertTrue(report.toText().contains("TRIPPER POD → PHONE SERVER"))
     }
 
+    @Test fun reportCallsOutKnownCharacteristicProperty04Explicitly() {
+        val event = DiagnosticEvent("EVT-1", "t", 1, "REMOTE-001", 1, ObservationRole.REMOTE_CLIENT,
+            "REMOTE_CHARACTERISTIC_DISCOVERED", null, null, 0, "inspected", mapOf("characteristic_uuid" to PacketEncoder.CHARACTERISTIC, "properties_hex" to "0x04"))
+        val summary = JSONObject(ObservationReport(JSONObject(), listOf(event), "s", "e").toJson().toString()).getJSONObject("summary")
+        assertEquals("confirmed", summary.getString("expected_characteristic_property_0x04"))
+    }
+
     @Test fun observeOnlyGuardCannotQueueApplicationCommands() {
         assertFalse(ObserveOnlyCommandGuard.mayEnqueueApplicationCommand())
         assertFalse(ObserveOnlyCommandGuard.mayWriteApplicationCommand())

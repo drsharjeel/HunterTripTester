@@ -65,7 +65,9 @@ class MainActivity : Activity() {
     private var passiveDeviceList: LinearLayout? = null
     private var passiveConnectButton: Button? = null
     private var passiveClientDetails: TextView? = null
+    private var passiveServiceDetails: TextView? = null
     private var passiveServerDetails: TextView? = null
+    private var passivePayloadHex: String? = null
     private var passiveObservationValue: TextView? = null
     private var passiveObservationTicker: Runnable? = null
     private var passiveObservationStartedAt = 0L
@@ -248,21 +250,23 @@ class MainActivity : Activity() {
         val clientCard = card(page)
         passiveClientDetails = text("", 12, colors.secondary).apply { setLineSpacing(dp(4).toFloat(), 1f) }
         clientCard.addView(passiveClientDetails)
+        passiveServiceDetails = text("No remote services discovered yet.", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setLineSpacing(dp(3).toFloat(), 1f); setPadding(0, dp(8), 0, 0) }
+        clientCard.addView(passiveServiceDetails)
 
         section(page, "TRIPPER POD → PHONE SERVER", "Local server role. A peer connection callback is not proof of protocol communication.")
         val localCard = card(page)
         passiveServerDetails = text("", 12, colors.secondary).apply { setLineSpacing(dp(4).toFloat(), 1f) }
         localCard.addView(passiveServerDetails)
 
-        section(page, "PAYLOAD INSPECTOR", "Captured bytes are shown as raw hexadecimal only; unknown payloads are never decoded.")
+        section(page, "PAYLOAD INSPECTOR", "Captured bytes are raw hex only. No payload is decoded or validated as a protocol packet in this phase.")
         val payloadCard = card(page)
         val payloadInspector = text("No payload observed", 12, colors.secondary).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         payloadInspector.tag = "payload_inspector"
         passivePayloadInspector = payloadInspector
         payloadCard.addView(payloadInspector)
         payloadCard.addView(button("COPY LATEST PAYLOAD HEX", false) {
-            val content = payloadInspector.text.toString().substringAfter("\n", "")
-            if (content.isBlank() || content == "No payload observed") toast("No payload bytes to copy")
+            val content = passivePayloadHex
+            if (content.isNullOrEmpty()) toast("No payload bytes to copy")
             else { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Observed payload hex", content)); toast("Payload hex copied") }
         })
 
@@ -314,6 +318,14 @@ class MainActivity : Activity() {
         val target = logger.snapshotEvents().lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }
         val propertyState = target?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "0x04 confirmed" else "$it (not 0x04)" } ?: "not observed"
         passiveClientDetails?.text = "Remote client state: $clientState\nPeer: $selected\nService discovery: $services\nExpected characteristic properties: $propertyState\nNotification/indication capability is recorded from discovery only; no remote subscription or read is issued."
+        val discovery = logger.snapshotEvents()
+        val serviceLines = discovery.filter { it.role == ObservationRole.REMOTE_CLIENT && it.eventType == "REMOTE_SERVICE_DISCOVERED" }
+            .map { "SERVICE ${it.metadata["service_uuid"].orEmpty()}" }
+        val characteristicLines = discovery.filter { it.role == ObservationRole.REMOTE_CLIENT && it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" }.map { event ->
+            val m = event.metadata
+            "  CHARACTERISTIC ${m["characteristic_uuid"].orEmpty()} service=${m["service_uuid"].orEmpty()} properties=${m["properties_hex"].orEmpty()} read=${m["read"]} write=${m["write"]} write_no_response=${m["write_without_response"]} notify=${m["notify"]} indicate=${m["indicate"]}\n    descriptors=${m["descriptor_uuids"].orEmpty()}"
+        }
+        passiveServiceDetails?.text = (serviceLines + characteristicLines).joinToString("\n").ifBlank { "No remote services discovered yet." }
         passiveServerDetails?.text = "Server: $serverState\nConnected peer count: ${if (::server.isInitialized) server.connectedPeerCount else 0}\nPeer sessions: $peers\nIncoming writes: ${requests.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }} · reads: ${requests.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" }}\nLast incoming request: $lastRequest"
     }
 
@@ -341,14 +353,14 @@ class MainActivity : Activity() {
         val events = logger.snapshotEvents()
         target.text = if (events.isEmpty()) "No observation events yet." else events.takeLast(100).joinToString("\n") {
             val arrow = when (it.role) { ObservationRole.REMOTE_CLIENT -> "PHONE → TRIPPER POD"; ObservationRole.LOCAL_SERVER -> "TRIPPER POD → PHONE SERVER"; else -> "APP" }
-            "[${it.timestamp} +${it.elapsedMs}ms] $arrow · ${it.eventType}${it.peerAddress?.let { peer -> " · $peer" }.orEmpty()}${it.statusCode?.let { status -> " · status=$status" }.orEmpty()}${it.description.takeIf { description -> description.isNotBlank() }?.let { desc -> " · $desc" }.orEmpty()}${it.rawPayloadHex?.let { hex -> " · ${if (hex.isEmpty()) "EMPTY_PAYLOAD_RECEIVED" else "PAYLOAD_RECEIVED_NOT_DECODED"} (${hex.length / 2} bytes)\n$hex" }.orEmpty()}"
+            "[${it.timestamp} +${it.elapsedMs}ms] $arrow · ${it.eventType}${it.peerAddress?.let { peer -> " · $peer" }.orEmpty()}${it.statusCode?.let { status -> " · status=$status" }.orEmpty()}${it.description.takeIf { description -> description.isNotBlank() }?.let { desc -> " · $desc" }.orEmpty()}${if (it.metadata.isEmpty()) "" else " · ${it.metadata}"}${it.rawPayloadHex?.let { hex -> " · ${if (hex.isEmpty()) "EMPTY_PAYLOAD_RECEIVED" else "PAYLOAD_RECEIVED_NOT_DECODED"} (${hex.length / 2} bytes)\n$hex" }.orEmpty()}"
         }
         val payloadEvent = events.lastOrNull { it.rawPayloadHex != null }
         val payloadView = passivePayloadInspector
         if (payloadView != null) payloadView.text = when {
-            payloadEvent == null -> "No payload observed"
-            payloadEvent.rawPayloadHex!!.isEmpty() -> "${payloadEvent.timestamp}\n${payloadEvent.metadata["characteristic_uuid"].orEmpty()}\nEMPTY PAYLOAD RECEIVED · 0 bytes"
-            else -> "${payloadEvent.timestamp}\n${payloadEvent.metadata["characteristic_uuid"].orEmpty()}\nPAYLOAD RECEIVED BUT NOT DECODED · ${payloadEvent.rawPayloadHex.length / 2} bytes\n${payloadEvent.rawPayloadHex}"
+            payloadEvent == null -> { passivePayloadHex = null; "No payload observed\nProtocol packet validation: not performed" }
+            payloadEvent.rawPayloadHex!!.isEmpty() -> { passivePayloadHex = ""; "${payloadEvent.timestamp}\n${payloadEvent.metadata["characteristic_uuid"].orEmpty()}\nEMPTY PAYLOAD RECEIVED · 0 bytes\nProtocol packet validation: not performed" }
+            else -> { passivePayloadHex = payloadEvent.rawPayloadHex; "${payloadEvent.timestamp}\n${payloadEvent.metadata["characteristic_uuid"].orEmpty()}\nPAYLOAD RECEIVED BUT NOT DECODED · ${payloadEvent.rawPayloadHex.length / 2} bytes\nProtocol packet validation: not performed\n${payloadEvent.rawPayloadHex}" }
         }
         updatePassiveOverview()
     }
