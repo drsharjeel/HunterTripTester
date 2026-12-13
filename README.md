@@ -1,10 +1,20 @@
 # HunterTrip Tester
 
-**Version 0.4.0 · Consolidated passive BLE diagnostics and offline protocol research tools**
+**Version 0.5.0 · Reliable passive GATT inspection and evidence exports**
 
-HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. Version 0.4.0 carries forward the v0.3.1 observation lifecycle repair and adds bounded scan/payload history, offline packet analysis and CRC hypothesis checks, an isolated simulator, an evidence-gated field checklist, and JSON/TXT/compact exports. It does not perform active protocol experimentation.
+HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. Version 0.5.0 adds a generation-aware remote GATT lifecycle, bounded connection/discovery timeouts, a read-only GATT hierarchy inspector, and separate connection timeline and hierarchy exports. It carries forward the explicit observation window, offline packet analysis, isolated simulator, and evidence-gated field checklist. It does not perform active protocol experimentation.
 
 > Community reverse-engineering utility; not an official Royal Enfield product or protocol specification. Live application commands are locked off. This build does not read remote characteristics, enable notifications, advertise the phone's local service, or automatically reconnect. Physical compatibility and protocol behavior remain unverified until tested on a powered Pod while the motorcycle is parked.
+
+## v0.5.0 connection and discovery workflow
+
+The remote client lifecycle is shown separately from the app workflow: `DISCONNECTED → CONNECTING → CONNECTED → DISCOVERING_SERVICES → SERVICES_DISCOVERED`, with explicit `FAILED`, `DISCONNECTING`, and `CLOSED` outcomes. Each attempt has a unique generation. A 20-second connection timeout and 15-second discovery timeout close abandoned GATT resources. Up to three attempts are allowed per sequence; each attempt requires a new user action. The app never reconnects automatically.
+
+Status 147 is reported as `GATT_STATUS_147_UNRESOLVED_PLATFORM_STATUS`. The available hardware record shows two failures followed by one successful connection, but does not include Android HCI/btsnoop evidence or enough platform diagnostics to establish a root cause.
+
+Open **GATT Discovery Inspector** from Passive Observation after service discovery. The screen displays the hierarchy Android already returned, including service order/type, characteristic properties and permissions, and descriptors. Unsupported operations are labeled unavailable. The inspector performs no reads, writes, descriptor operations, or notification subscriptions.
+
+Diagnostic sharing includes the full JSON/TXT report, compact summary, standalone chronological connection timeline JSON, and GATT hierarchy JSON. A zero-payload export states `NO APPLICATION-VISIBLE GATT PAYLOADS CAPTURED`; this is limited to callbacks visible to the Android application and does not establish that no Bluetooth traffic occurred. The phone's local service is registered but not advertised.
 
 ## Phase 0.3 safety contract
 
@@ -80,14 +90,14 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`. It is debug-signed for t
 
 ## Guided hardware test
 
-Follow [PHASE_0_3_HARDWARE_TEST_GUIDE.md](PHASE_0_3_HARDWARE_TEST_GUIDE.md). Do not press protocol/handshake controls; none are enabled in v0.3. Keep the motorcycle parked. When finished, export TXT and JSON and review device identifiers before sharing.
+Follow [PHASE_0_5_0_HARDWARE_TEST_GUIDE.md](PHASE_0_5_0_HARDWARE_TEST_GUIDE.md). Do not press protocol/handshake controls; no live commands are enabled. Keep the motorcycle parked. Review device identifiers before sharing reports.
 
 ## Project structure
 
 | Source | Responsibility |
 |---|---|
 | `BleScanner.kt` | Foreground scan and structured scan observations |
-| `BleClient.kt` | Remote GATT client lifecycle, passive discovery, callback/session metadata, write guard |
+| `BleClient.kt` | Generation-aware remote GATT lifecycle, timeouts, passive discovery, callback metadata, write guard |
 | `BleServer.kt` | Phone local GATT server, peer sessions, request capture and transport-level request responses |
 | `GattServerRequestPolicy.kt` | Pure request validation and safe prepared-write rejection |
 | `DiagnosticEvent.kt` | Immutable role/session event model, payload hex, command guard and duplicate callback gate |
@@ -99,15 +109,17 @@ Follow [PHASE_0_3_HARDWARE_TEST_GUIDE.md](PHASE_0_3_HARDWARE_TEST_GUIDE.md). Do 
 
 ## Verification status
 
-The v0.4.0 architecture is in [PHASE_0_4_0_ARCHITECTURE.md](PHASE_0_4_0_ARCHITECTURE.md), implementation details in [PHASE_0_4_0_IMPLEMENTATION_REPORT.md](PHASE_0_4_0_IMPLEMENTATION_REPORT.md), test results in [PHASE_0_4_0_TEST_REPORT.md](PHASE_0_4_0_TEST_REPORT.md), and the consolidated field procedure in [PHASE_0_4_0_HARDWARE_TEST_GUIDE.md](PHASE_0_4_0_HARDWARE_TEST_GUIDE.md). Prior lifecycle root-cause analysis remains in [PHASE_0_3_1_ROOT_CAUSE_REPORT.md](PHASE_0_3_1_ROOT_CAUSE_REPORT.md). A successful JVM test/build is not physical BLE verification.
+The v0.5.0 architecture is in [PHASE_0_5_0_ARCHITECTURE.md](PHASE_0_5_0_ARCHITECTURE.md). Investigation, implementation, test, discovery, observation, safety and hardware guide documents are listed below. A successful JVM test/build is not physical BLE verification.
 
-## Version 0.4.0 consolidated diagnostics
+See [connection reliability findings](PHASE_0_5_0_CONNECTION_RELIABILITY_REPORT.md), [GATT inspection details](PHASE_0_5_0_GATT_DISCOVERY_REPORT.md), [protocol observation limits](PHASE_0_5_0_PROTOCOL_OBSERVATION_REPORT.md), [implementation report](PHASE_0_5_0_IMPLEMENTATION_REPORT.md), [test report](PHASE_0_5_0_TEST_REPORT.md), [safety audit](PHASE_0_5_0_SAFETY_AUDIT.md), and [hardware test guide](PHASE_0_5_0_HARDWARE_TEST_GUIDE.md).
+
+## Version 0.5.0 diagnostics
 
 ### Guided field workflow
 
 The dashboard now links to **Guided Field Test**, **Passive Observation**, and **Offline Packet Tools**. The field checklist records evidence for Bluetooth and permissions, scan and device identification, remote GATT connection/discovery, local server registration, separate client/server callbacks, observation, analysis, and export. A step is not marked passed without evidence. Phone advertising is explicitly **not applicable** in this build: source registers the local GATT service but contains no advertiser/startAdvertising call.
 
-Recommended single visit: ignition ON, scan/select `RE_DISP`, connect/discover, start a user-controlled 90-second observation, stop, review, and export. No intermediate v0.3.1 APK installation is required. See [PHASE_0_4_0_HARDWARE_TEST_GUIDE.md](PHASE_0_4_0_HARDWARE_TEST_GUIDE.md).
+Recommended field session: ignition ON, scan/select `RE_DISP`, connect/discover, inspect the GATT hierarchy, start a user-controlled 90-second observation, stop, review, and export. See [PHASE_0_5_0_HARDWARE_TEST_GUIDE.md](PHASE_0_5_0_HARDWARE_TEST_GUIDE.md).
 
 ### Bounded capture and offline analysis
 
@@ -126,11 +138,11 @@ Every registry item (Show PIN, Resume, PIN confirmation, time sync, firmware pin
 
 ### Version and verification
 
-Version 0.4.0 uses app version code 5, minSdk 23 and targetSdk 35. Build with JDK 17 and Android SDK Platform 35:
+Version 0.5.0 uses app version code 6, minSdk 23 and targetSdk 35. Build with JDK 17 and Android SDK Platform 35:
 
 ```powershell
 .\gradlew.bat test
 .\gradlew.bat assembleDebug
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. See `PHASE_0_4_0_TEST_REPORT.md` for exact test results and environment coverage. No emulator, physical phone, or Tripper Pod v0.4.0 test has been performed; code/unit tests and synthetic simulation must not be described as hardware validation.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. See `PHASE_0_5_0_TEST_REPORT.md` for exact test results and environment coverage. Unit tests, lint, and build passed. No emulator, physical phone, or Tripper Pod v0.5.0 test has been performed; code/unit tests and synthetic simulation must not be described as hardware validation.

@@ -59,6 +59,7 @@ class BleServer(
         val serverGeneration = generation
         setState(GattServerReadiness.State.OPENING)
         log("SERVER_OPENING", "", "Opening local phone GATT server")
+        emit("LOCAL_SERVER_OPEN_REQUESTED", "User requested opening the phone-side GATT server; this does not advertise it")
         emit("LOCAL_SERVER_INITIALIZED", "Phone GATT server open requested", status = null)
         val callback = object : BluetoothGattServerCallback() {
             override fun onServiceAdded(status: Int, service: BluetoothGattService) {

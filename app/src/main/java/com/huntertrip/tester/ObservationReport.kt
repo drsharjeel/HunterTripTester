@@ -30,6 +30,7 @@ class ObservationReport(
             .put("local_server_session_id", latestSession(ObservationRole.LOCAL_SERVER) ?: JSONObject.NULL)
             .put("local_server_peer_count", metadata.optInt("localServerConnectedPeerCount"))
             .put("remote_client_state", metadata.optString("connectionState", "not_recorded"))
+            .put("remote_gatt_lifecycle_state", metadata.optString("remoteGattLifecycleState", "not_recorded"))
             .put("local_server_state", metadata.optString("serverState", "not_recorded"))
             .put("incoming_write_count", windowEvents.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" })
             .put("incoming_read_count", windowEvents.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" })
@@ -51,6 +52,8 @@ class ObservationReport(
             .put("remote_client_timeline", eventArray(client))
             .put("local_server_timeline", eventArray(local))
             .put("combined_timeline", eventArray(events))
+            .put("connection_timeline", eventArray(events.filter { it.role == ObservationRole.REMOTE_CLIENT || it.eventType.startsWith("SCAN_") || it.eventType == "OBSERVATION_STARTED" || it.eventType == "OBSERVATION_STOPPED" }))
+            .put("gatt_hierarchy", gattHierarchy(events))
             .put("packet_captures", JSONArray().also { out -> packets.forEach { out.put(it.toJson()) } })
             .put("packet_analysis", analysis.toJson()).put("crc_hypothesis_results", crc)
         return root
@@ -61,7 +64,7 @@ class ObservationReport(
         val client = events.filter { it.role == ObservationRole.REMOTE_CLIENT }
         val local = events.filter { it.role == ObservationRole.LOCAL_SERVER }
         return buildString {
-            appendLine("HunterTrip Tester — Phase 0.3 Passive Observation")
+            appendLine("HunterTrip Tester — Version ${metadata.optString("applicationVersion", "0.5.0")}")
             appendLine("Exported: ${metadata.optString("export_timestamp")}")
             appendLine("Observation session: ${observation.sessionId ?: "none"}")
             appendLine("Observation state: ${observation.state} · export status: ${observation.exportStatus}")
@@ -80,6 +83,7 @@ class ObservationReport(
             appendLine("Observe only: true · application commands transmitted: false")
             appendLine("Phone advertising: not implemented; local service is not advertised")
             appendLine("Captured application-visible GATT payloads: ${packets.size} (not Bluetooth link-layer capture)")
+            if (packets.isEmpty()) appendLine("NO APPLICATION-VISIBLE GATT PAYLOADS CAPTURED; this does not establish that no Bluetooth traffic occurred.")
             appendLine("Packet analysis: ${ProtocolAnalyzer.analyze(packets.map { it.payloadHex }).toJson()}")
             packets.filter { it.payloadLength == 20 }.forEach { packet ->
                 appendLine("CRC hypothesis ${packet.packetId}: ${PacketCodec.verifyTrailingBigEndianCrc(PacketCodec.parseHex(packet.payloadHex)).toJson()}")
@@ -159,6 +163,35 @@ class ObservationReport(
     }
 
     private fun eventArray(list: List<DiagnosticEvent>) = JSONArray().also { out -> list.forEach { out.put(it.toJson()) } }
+
+    /** Reconstructs only the hierarchy present in Android discovery callbacks; it performs no GATT operations. */
+    private fun gattHierarchy(source: List<DiagnosticEvent>): JSONObject {
+        val services = JSONArray()
+        val serviceEvents = source.filter { it.eventType == "REMOTE_SERVICE_DISCOVERED" }
+        serviceEvents.forEachIndexed { serviceIndex, serviceEvent ->
+            val uuid = serviceEvent.metadata["service_uuid"].orEmpty()
+            val characteristics = JSONArray()
+            source.filter { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["service_uuid"].equals(uuid, true) }
+                .forEach { characteristicEvent ->
+                    val m = characteristicEvent.metadata
+                    val descriptors = JSONArray()
+                    source.filter { it.eventType == "REMOTE_DESCRIPTOR_DISCOVERED" && it.metadata["service_uuid"].equals(uuid, true) && it.metadata["characteristic_uuid"].equals(m["characteristic_uuid"], true) && (it.metadata["characteristic_instance_id"] == null || it.metadata["characteristic_instance_id"] == m["instance_id"]) }
+                        .forEach { descriptors.put(JSONObject().put("uuid", it.metadata["descriptor_uuid"]).put("permissions", it.metadata["permissions"] ?: "unavailable")) }
+                    characteristics.put(JSONObject().put("uuid", m["characteristic_uuid"])
+                        .put("properties_hex", m["properties_hex"]).put("read", m["read"] == "true")
+                        .put("write", m["write"] == "true").put("write_without_response", m["write_without_response"] == "true")
+                        .put("notify", m["notify"] == "true").put("indicate", m["indicate"] == "true")
+                        .put("permissions_read", m["permission_read"] == "true").put("permissions_write", m["permission_write"] == "true")
+                        .put("descriptor_count", descriptors.length()).put("descriptors", descriptors))
+                }
+            services.put(JSONObject().put("uuid", uuid).put("discovery_order", serviceIndex + 1)
+                .put("primary", serviceEvent.metadata["primary"]?.toBooleanStrictOrNull() ?: JSONObject.NULL)
+                .put("characteristic_count", characteristics.length()).put("characteristics", characteristics))
+        }
+        return JSONObject().put("device_name", source.lastOrNull { it.eventType == "REMOTE_CLIENT_CONNECTION_REQUESTED" }?.peerName ?: JSONObject.NULL)
+            .put("device_address", source.lastOrNull { it.eventType == "REMOTE_CLIENT_CONNECTION_REQUESTED" }?.peerAddress ?: JSONObject.NULL)
+            .put("service_count", services.length()).put("services", services)
+    }
 
     private fun latestSession(role: ObservationRole): String? = events.lastOrNull { it.role == role && it.sessionId != null }?.sessionId
 

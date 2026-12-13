@@ -129,6 +129,10 @@ class MainActivity : Activity() {
                     else if (connection.state != ConnectionManager.State.DISCONNECTED) safeTransition(ConnectionManager.State.DISCONNECTED)
                     characteristic = null
                 }
+                if (category == "GATT_CONNECT_TIMEOUT" || category == "SERVICE_DISCOVERY_TIMEOUT" || category == "SERVICE_DISCOVERY_FAILED") {
+                    keepaliveOn = false; cancelQueuedWrites(); safeTransition(ConnectionManager.State.FAILED); characteristic = null
+                    connectionValue.text = if (category == "SERVICE_DISCOVERY_FAILED") "Service discovery failed · see lifecycle events" else "Connection timed out · see lifecycle events"
+                }
                 updateObservationUi()
                 if (category == "SERVICES_DISCOVERED") connectionValue.text = if (details?.contains("status=0") == true) "Service discovery complete · checking Tripper service" else "Service discovery failed · $details"
                 if (category == "TARGET_CHARACTERISTIC_MISSING" || category == "TARGET_SERVICE_MISSING") connectionValue.text = "Connected, but Tripper service was not found"
@@ -169,7 +173,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         page.addView(text("HUNTERTRIP TESTER", 23, colors.text, true))
-        page.addView(text("VERSION 0.4.0  ·  OBSERVE-ONLY DIAGNOSTICS", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
+        page.addView(text("VERSION 0.5.0  ·  OBSERVE-ONLY DIAGNOSTICS", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
         page.addView(button("OPEN PASSIVE OBSERVATION", true) { buildPassiveObservationScreen() })
         page.addView(button("GUIDED FIELD TEST", false) { buildGuidedTestScreen() })
         page.addView(button("OFFLINE PACKET TOOLS + SIMULATOR", false) { buildOfflineToolsScreen() })
@@ -251,7 +255,7 @@ class MainActivity : Activity() {
         scroll.addView(page); setContentView(scroll)
         page.addView(button("← BACK TO DASHBOARD", false) { buildDashboard() })
         page.addView(text("PASSIVE OBSERVATION", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(2)) })
-        page.addView(text("v0.4.0 · observe-only; no application-level commands, automatic reads, notification subscriptions, advertising, or reconnect loops", 12, colors.good, true))
+        page.addView(text("v0.5.0 · observe-only; no application-level commands, automatic reads, notification subscriptions, advertising, or reconnect loops", 12, colors.good, true))
         page.addView(text("Role labels describe which Android GATT endpoint received the callback; they do not prove application-level data direction.", 12, colors.muted).apply { setPadding(0, dp(6), 0, dp(14)) })
 
         section(page, "CONNECTION OVERVIEW", "Live state of the BLE adapter, scan, remote client and phone-side local server.")
@@ -283,6 +287,7 @@ class MainActivity : Activity() {
         clientCard.addView(passiveClientDetails)
         passiveServiceDetails = text("No remote services discovered yet.", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setLineSpacing(dp(3).toFloat(), 1f); setPadding(0, dp(8), 0, 0) }
         clientCard.addView(passiveServiceDetails)
+        clientCard.addView(button("OPEN READ-ONLY GATT INSPECTOR", false) { buildGattInspectionScreen() })
 
         section(page, "TRIPPER POD → PHONE SERVER", "Local server role. A peer connection callback is not proof of protocol communication.")
         val localCard = card(page)
@@ -305,6 +310,43 @@ class MainActivity : Activity() {
         passiveTimeline = text("No observation events yet.", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         card(page).addView(passiveTimeline)
         updatePassiveOverview(); renderPassiveTimeline(); updateObservationUi()
+    }
+
+    private fun buildGattInspectionScreen() {
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(colors.background) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(20), dp(28)); setBackgroundColor(colors.background) }
+        scroll.addView(page); setContentView(scroll)
+        page.addView(button("← PASSIVE OBSERVATION", false) { buildPassiveObservationScreen() })
+        page.addView(text("GATT DISCOVERY INSPECTOR", 22, colors.text, true).apply { setPadding(0, dp(14), 0, dp(8)) })
+        val safety = card(page, colors.match)
+        safety.addView(text("READ ONLY · DISCOVERY CALLBACK DATA", 14, colors.good, true))
+        safety.addView(text("This screen only displays what Android already discovered. It does not read attributes, write characteristics or descriptors, subscribe to notifications, or change the remote GATT configuration.", 13, colors.secondary))
+        val events = logger.snapshotEvents().filter { it.role == ObservationRole.REMOTE_CLIENT }
+        val selectedName = selectedDevice?.let { runCatching { it.name }.getOrNull() }.orEmpty().ifBlank { "Unknown device" }
+        val selectedAddress = selectedDevice?.let { runCatching { it.address }.getOrNull() }.orEmpty()
+        section(page, "DEVICE", "Selected remote GATT peer")
+        card(page).addView(text("$selectedName\n$selectedAddress\nRemote client state: ${if (::client.isInitialized) client.lifecycleState else "UNAVAILABLE"}", 13, colors.secondary).apply { typeface = Typeface.MONOSPACE })
+        val services = events.filter { it.eventType == "REMOTE_SERVICE_DISCOVERED" }
+        if (services.isEmpty()) {
+            card(page).addView(text("No services discovered yet. Connect to a selected device and wait for Android service discovery.", 13, colors.muted))
+        }
+        services.forEachIndexed { index, service ->
+            val uuid = service.metadata["service_uuid"].orEmpty()
+            val serviceCard = card(page)
+            serviceCard.addView(text("SERVICE ${index + 1} · ${if (service.metadata["primary"] == "true") "PRIMARY" else "SECONDARY / UNKNOWN"}", 11, colors.accent, true))
+            serviceCard.addView(text(uuid, 12, colors.text, true).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(4), 0, dp(8)) })
+            val characteristics = events.filter { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["service_uuid"].equals(uuid, true) }
+            characteristics.forEach { characteristicEvent ->
+                val m = characteristicEvent.metadata
+                val flags = listOf("READ" to "read", "WRITE" to "write", "WRITE WITHOUT RESPONSE" to "write_without_response", "NOTIFY" to "notify", "INDICATE" to "indicate")
+                    .joinToString(" · ") { (label, key) -> "$label ${if (m[key] == "true") "SUPPORTED" else "UNAVAILABLE"}" }
+                serviceCard.addView(text("  CHARACTERISTIC\n  ${m["characteristic_uuid"]}\n  Properties ${m["properties_hex"]}\n  $flags\n  Permissions: read=${m["permission_read"]} · write=${m["permission_write"]}\n  Descriptors: ${m["descriptor_count"] ?: m["descriptor_uuids"].orEmpty().split(',').count { it.isNotBlank() }}", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setPadding(dp(4), dp(6), 0, dp(6)) })
+                events.filter { it.eventType == "REMOTE_DESCRIPTOR_DISCOVERED" && it.metadata["service_uuid"].equals(uuid, true) && it.metadata["characteristic_uuid"].equals(m["characteristic_uuid"], true) && (it.metadata["characteristic_instance_id"] == null || it.metadata["characteristic_instance_id"] == m["instance_id"]) }
+                    .forEach { descriptor -> serviceCard.addView(text("    DESCRIPTOR ${descriptor.metadata["descriptor_uuid"]} · permissions ${descriptor.metadata["permissions"] ?: "unavailable"}", 10, colors.muted).apply { typeface = Typeface.MONOSPACE }) }
+            }
+            if (characteristics.isEmpty()) serviceCard.addView(text("No characteristics reported for this service.", 11, colors.muted))
+        }
+        page.addView(button("EXPORT REPORTS", false) { showExportNotice() })
     }
 
     private fun buildGuidedTestScreen() {
@@ -512,15 +554,17 @@ class MainActivity : Activity() {
         val selected = selectedDevice?.let { "${runCatching { it.name }.getOrNull().orEmpty()} · ${runCatching { it.address }.getOrNull().orEmpty()}" } ?: "none"
         val scan = if (::scanner.isInitialized) scanner.state.name else "uninitialized"
         val clientState = if (::connection.isInitialized) connection.state.name else "uninitialized"
+        val detailedClientState = if (::client.isInitialized) client.lifecycleState.name else "uninitialized"
         val serverState = if (::server.isInitialized) server.state.name else "uninitialized"
         val services = logger.snapshotEvents().lastOrNull { it.eventType == "REMOTE_SERVICE_DISCOVERY_SUCCEEDED" }?.metadata?.get("service_count")?.let { "completed ($it services)" } ?: "not completed"
         val peers = if (::server.isInitialized) server.connectedPeers.joinToString { "${it.address}${it.name?.let { n -> " ($n)" }.orEmpty()} [${it.sessionId}]" }.ifBlank { "none" } else "none"
         val requests = logger.snapshotEvents().filter { it.role == ObservationRole.LOCAL_SERVER }
         val lastRequest = requests.lastOrNull { it.eventType.contains("REQUEST") }?.timestamp ?: "none"
-        view.text = "BLE adapter: $bluetooth\nScan state: $scan\nSelected device: $selected\nRemote GATT client: $clientState\nLocal GATT server: $serverState\nRemote service discovery: $services\nServer connected peers: ${if (::server.isInitialized) server.connectedPeerCount else 0} ($peers)\nServer writes: ${requests.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }} · reads: ${requests.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" }}\nLast incoming request: $lastRequest"
+        view.text = "BLE adapter: $bluetooth\nScan state: $scan\nSelected device: $selected\nRemote GATT client: $detailedClientState (workflow: $clientState)\nLocal GATT server: $serverState\nRemote service discovery: $services\nServer connected peers: ${if (::server.isInitialized) server.connectedPeerCount else 0} ($peers)\nServer writes: ${requests.count { it.eventType == "SERVER_WRITE_REQUEST_RECEIVED" }} · reads: ${requests.count { it.eventType == "SERVER_READ_REQUEST_RECEIVED" || it.eventType == "SERVER_DESCRIPTOR_READ_REQUEST" }}\nLast incoming request: $lastRequest"
         val target = logger.snapshotEvents().lastOrNull { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" && it.metadata["characteristic_uuid"].equals(PacketEncoder.CHARACTERISTIC, true) }
         val propertyState = target?.metadata?.get("properties_hex")?.let { if (it.equals("0x04", true)) "0x04 confirmed" else "$it (not 0x04)" } ?: "not observed"
-        passiveClientDetails?.text = "Remote client state: $clientState\nPeer: $selected\nService discovery: $services\nExpected characteristic properties: $propertyState\nNotification/indication capability is recorded from discovery only; no remote subscription or read is issued."
+        val attempt = if (::client.isInitialized) "${client.lifecycleSnapshot.attempt}/${RemoteGattLifecycle.MAX_MANUAL_ATTEMPTS}" else "unknown"
+        passiveClientDetails?.text = "Remote client lifecycle: $detailedClientState\nWorkflow state: $clientState\nConnection attempt: $attempt (user initiated; no auto retry)\nPeer: $selected\nService discovery: $services\nExpected characteristic properties: $propertyState\nNotification/indication capability is recorded from discovery only; no remote subscription or read is issued."
         val discovery = logger.snapshotEvents()
         val serviceLines = discovery.filter { it.role == ObservationRole.REMOTE_CLIENT && it.eventType == "REMOTE_SERVICE_DISCOVERED" }
             .map { "SERVICE ${it.metadata["service_uuid"].orEmpty()}" }
@@ -784,6 +828,14 @@ class MainActivity : Activity() {
             .put("scanTimeoutSeconds", 30)
             .put("serverState", if (::server.isInitialized) server.state.name else "uninitialized")
             .put("connectionState", if (::connection.isInitialized) connection.state.name else "uninitialized")
+            .put("remoteGattLifecycleState", if (::client.isInitialized) client.lifecycleState.name else "uninitialized")
+            .put("remoteGattAttempt", if (::client.isInitialized) client.lifecycleSnapshot.attempt else 0)
+            .put("remoteGattGeneration", if (::client.isInitialized) client.lifecycleSnapshot.generation else 0)
+            .put("hardware_session_designation", "ACTUAL_DEVICE_SESSION_UNLESS_EVENTS_ARE_LABELLED_SIMULATION")
+            .put("capture_limitations", "Application-visible Android BLE/GATT callbacks only; no raw BLE link-layer, ATT, or HCI capture")
+            .put("application_visible_payload_count", logger.snapshotPackets().size)
+            .put("discovered_service_count", logger.snapshotEvents().count { it.eventType == "REMOTE_SERVICE_DISCOVERED" })
+            .put("discovered_characteristic_count", logger.snapshotEvents().count { it.eventType == "REMOTE_CHARACTERISTIC_DISCOVERED" })
             .put("android_api", Build.VERSION.SDK_INT)
             .put("observe_only", true)
             .put("application_commands_transmitted", false)

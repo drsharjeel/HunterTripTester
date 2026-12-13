@@ -92,7 +92,10 @@ class DiagnosticLogger(context: Context, changed: (String) -> Unit) {
         var report = ObservationReport(info, timeline.snapshot(), snapshot, snapshotPackets(snapshot.sessionId))
         val folder = File(context.cacheDir, "diagnostics").apply { mkdirs() }
         val txtFile = File(folder, "huntertrip-diagnostics.txt").apply { writeText(report.toText()) }
-        val jsonFile = File(folder, "huntertrip-diagnostics.json").apply { writeText(report.toJson().toString(2)) }
+        val json = report.toJson()
+        val jsonFile = File(folder, "huntertrip-diagnostics.json").apply { writeText(json.toString(2)) }
+        val connectionTimelineFile = File(folder, "huntertrip-connection-timeline.json").apply { writeText((json.optJSONArray("connection_timeline") ?: org.json.JSONArray()).toString(2)) }
+        val hierarchyFile = File(folder, "huntertrip-gatt-hierarchy.json").apply { writeText((json.optJSONObject("gatt_hierarchy") ?: JSONObject()).toString(2)) }
         val checklist = info.optJSONArray("test_checklist")
         if (checklist != null) for (i in 0 until checklist.length()) {
             val step = checklist.optJSONObject(i) ?: continue
@@ -101,15 +104,18 @@ class DiagnosticLogger(context: Context, changed: (String) -> Unit) {
         info.put("diagnostic_export_generated", true)
         report = ObservationReport(info, timeline.snapshot(), snapshot, snapshotPackets(snapshot.sessionId))
         txtFile.writeText(report.toText())
-        jsonFile.writeText(report.toJson().toString(2))
+        val finalJson = report.toJson()
+        jsonFile.writeText(finalJson.toString(2))
+        connectionTimelineFile.writeText((finalJson.optJSONArray("connection_timeline") ?: org.json.JSONArray()).toString(2))
+        hierarchyFile.writeText((finalJson.optJSONObject("gatt_hierarchy") ?: JSONObject()).toString(2))
         val summaryFile = File(folder, "huntertrip-summary.txt").apply { writeText(report.toCompactSummary()) }
-        val uris = arrayListOf(FileProvider.getUriForFile(context, "${context.packageName}.files", txtFile), FileProvider.getUriForFile(context, "${context.packageName}.files", jsonFile), FileProvider.getUriForFile(context, "${context.packageName}.files", summaryFile))
+        val uris = arrayListOf(txtFile, jsonFile, summaryFile, connectionTimelineFile, hierarchyFile).mapTo(arrayListOf()) { FileProvider.getUriForFile(context, "${context.packageName}.files", it) }
         val intent = Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "application/octet-stream"
-            putExtra(Intent.EXTRA_SUBJECT, "HunterTrip v0.4.0 passive BLE diagnostic export")
+            putExtra(Intent.EXTRA_SUBJECT, "HunterTrip v0.5.0 passive BLE diagnostic export")
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Export TXT and JSON diagnostics").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }, "Export five passive diagnostic reports").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
 

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — GATT lifecycle reliability and evidence exports
+
+- Added an explicit remote GATT lifecycle (`DISCONNECTED`, `CONNECTING`, `CONNECTED`, `DISCOVERING_SERVICES`, `SERVICES_DISCOVERED`, `FAILED`, `DISCONNECTING`, `CLOSED`) with generation-gated callbacks.
+- Added bounded 20-second connection and 15-second service-discovery timeouts, explicit resource cleanup, and a maximum of three user-initiated attempts. No retry starts automatically.
+- Status 147 is now preserved as `GATT_STATUS_147_UNRESOLVED_PLATFORM_STATUS`; the supplied field evidence is insufficient to identify its exact cause.
+- Added the read-only GATT hierarchy inspector for services, characteristics, properties, permissions and descriptors. It only renders discovery callback data.
+- Added standalone connection timeline and GATT hierarchy JSON artifacts to the diagnostic share.
+- Corrected report identity to `HunterTrip Tester — Version 0.5.0`; zero captures now explicitly say `NO APPLICATION-VISIBLE GATT PAYLOADS CAPTURED` and clarify that this is not link-layer silence.
+- Preserved the existing passive command guard, no-read/no-CCCD behavior, non-advertising local GATT server, and offline-only protocol analysis.
+- Updated app version to 0.5.0 (version code 6) and added lifecycle/status/export tests.
+
+### Verification
+
+- `./gradlew test --no-daemon` — PASS, 65 Debug and 65 Release unit-test executions, 0 failures.
+- `./gradlew lint --no-daemon` — PASS, no errors and 86 warnings.
+- `./gradlew assembleDebug --no-daemon` — PASS; APK SHA-256 `672677CFB731839BAF35002593C9AE5470C1906653EEFCE327060253BF1D7A06`.
+- No emulator, phone, or Tripper Pod test was performed during this development work.
+
 ## 0.4.0 — Consolidated passive diagnostics
 
 - Carries the v0.3.1 observation lifecycle repair into the consolidated release: unique observation sessions, wall-clock timestamps, monotonic elapsed duration, live timer, explicit terminal statuses and connection-loss handling.

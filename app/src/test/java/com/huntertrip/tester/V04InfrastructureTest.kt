@@ -82,6 +82,34 @@ class V04InfrastructureTest {
         assertTrue(report.toCompactSummary().contains("Application commands transmitted: false"))
     }
 
+    @Test fun v05ReportExportsTimelineHierarchyAndExplicitZeroPayloadLimitation() {
+        val svc = "01FF0100-BA5E-F4EE-5CA1-EB1E5E4B1CE0"
+        val chr = "01FF0101-BA5E-F4EE-5CA1-EB1E5E4B1CE0"
+        val timeline = ObservationTimeline()
+        val events = listOf(
+            ObservationEventInput(ObservationRole.REMOTE_CLIENT, "REMOTE_CLIENT_CONNECTION_REQUESTED", "REMOTE-003", 3, "00:60:37:59:FD:51", "RE_DISP"),
+            ObservationEventInput(ObservationRole.REMOTE_CLIENT, "REMOTE_SERVICE_DISCOVERED", "REMOTE-003", 3, metadata = mapOf("service_uuid" to svc, "primary" to "true")),
+            ObservationEventInput(ObservationRole.REMOTE_CLIENT, "REMOTE_CHARACTERISTIC_DISCOVERED", "REMOTE-003", 3, metadata = mapOf("service_uuid" to svc, "characteristic_uuid" to chr, "properties_hex" to "0x04", "read" to "false", "write" to "false", "write_without_response" to "true", "notify" to "false", "indicate" to "false", "permission_read" to "false", "permission_write" to "true", "descriptor_count" to "0"))
+        ).map { timeline.add(it, "2026-12-13T08:51:13.039Z") }
+        val observation = ObservationSnapshot("OBS-HW", ObservationState.COMPLETED, "2026-12-13T08:51:00.000Z", "2026-12-13T08:53:01.074Z", 1, 121075, 121074, "user_stop")
+        val report = ObservationReport(org.json.JSONObject().put("applicationVersion", "0.5.0"), events, observation)
+        val json = report.toJson()
+        val metadata = json.getJSONObject("metadata")
+        assertEquals("0.5.0", metadata.getString("applicationVersion"))
+        assertEquals(3, json.getJSONArray("connection_timeline").length())
+        val hierarchy = json.getJSONObject("gatt_hierarchy")
+        assertEquals(1, hierarchy.getInt("service_count"))
+        val characteristic = hierarchy.getJSONArray("services").getJSONObject(0).getJSONArray("characteristics").getJSONObject(0)
+        assertEquals("0x04", characteristic.getString("properties_hex"))
+        assertTrue(characteristic.getBoolean("write_without_response"))
+        assertFalse(characteristic.getBoolean("read"))
+        assertEquals(0, json.getJSONArray("packet_captures").length())
+        assertEquals("NOT_IMPLEMENTED_PHONE_DOES_NOT_ADVERTISE", metadata.getString("advertising_state"))
+        assertEquals(false, metadata.getBoolean("application_commands_transmitted"))
+        assertTrue(report.toText().contains("HunterTrip Tester — Version 0.5.0"))
+        assertTrue(report.toText().contains("NO APPLICATION-VISIBLE GATT PAYLOADS CAPTURED"))
+    }
+
     @Test fun commandsRemainDisabledAndGuardBlocksEnqueueAndWrite() {
         assertEquals(7, ProtocolResearch.commands.size)
         assertTrue(ProtocolResearch.commands.all { it.implementationStatus == CommandStatus.DISABLED && it.knownPacketFormat == null })
