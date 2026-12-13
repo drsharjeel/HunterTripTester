@@ -1,11 +1,13 @@
 package com.huntertrip.tester
 
 import android.bluetooth.*
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.UUID
 
+@SuppressLint("MissingPermission") // Server entry is UI permission-gated; platform operations catch permission failures.
 class BleServer(
     private val context: Context,
     private val log: (String, String, String?) -> Unit,

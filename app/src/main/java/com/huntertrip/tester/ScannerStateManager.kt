@@ -10,7 +10,11 @@ class ScannerStateManager {
         val lastSeenMillis: Long,
         val advertisedServices: Set<String>,
         val isCandidate: Boolean,
-        val expectedService: Boolean?
+        val expectedService: Boolean?,
+        val firstSeenMillis: Long = lastSeenMillis,
+        val advertisementCount: Int = 1,
+        val rssiHistory: List<Int> = listOf(rssi),
+        val manufacturerDataHex: Map<String, String> = emptyMap()
     )
 
     var state: State = State.IDLE
@@ -59,7 +63,13 @@ class ScannerStateManager {
 
     fun add(id: Long, device: Device): Boolean {
         if (id != session || state != State.SCANNING) return false
-        byAddress[device.address] = device
+        val prior = byAddress[device.address]
+        byAddress[device.address] = device.copy(
+            firstSeenMillis = prior?.firstSeenMillis ?: device.firstSeenMillis,
+            advertisementCount = (prior?.advertisementCount ?: 0) + 1,
+            rssiHistory = ((prior?.rssiHistory ?: emptyList()) + device.rssi).takeLast(MAX_RSSI_HISTORY),
+            manufacturerDataHex = prior?.manufacturerDataHex.orEmpty() + device.manufacturerDataHex
+        )
         return true
     }
 
@@ -68,6 +78,7 @@ class ScannerStateManager {
     )
 
     companion object {
+        const val MAX_RSSI_HISTORY = 64
         fun errorMessage(code: Int): String = when (code) {
             1 -> "A scan was already running. Stop it before starting another."
             2 -> "Android could not register this app for Bluetooth scanning. Toggle Bluetooth and try again."

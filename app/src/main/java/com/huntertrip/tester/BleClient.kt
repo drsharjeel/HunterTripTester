@@ -1,6 +1,7 @@
 package com.huntertrip.tester
 
 import android.bluetooth.*
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -8,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import java.util.UUID
 
+@SuppressLint("MissingPermission") // Entry points are permission-gated; callbacks and cleanup catch SecurityException.
 class BleClient(
     private val context: Context,
     private val log: (String, String, String?) -> Unit,
@@ -183,8 +185,8 @@ class BleClient(
     @Suppress("DEPRECATION")
     fun write(characteristic: BluetoothGattCharacteristic, bytes: ByteArray): Boolean {
         if (!ObserveOnlyCommandGuard.mayWriteApplicationCommand()) {
-            log("APPLICATION_WRITE_BLOCKED", "TX", "Observe-only v0.3 guard blocked application-level GATT write bytes=${PayloadHex.encode(bytes)}")
-            event("APPLICATION_COMMAND_BLOCKED", "Application-level GATT write blocked by v0.3 observe-only guard", sessions.currentSession,
+                log("APPLICATION_WRITE_BLOCKED", "TX", "Observe-only guard blocked application-level GATT write bytes=${PayloadHex.encode(bytes)}")
+            event("APPLICATION_COMMAND_BLOCKED", "Application-level GATT write blocked by observe-only guard", sessions.currentSession,
                 metadata = mapOf("characteristic_uuid" to characteristic.uuid.toString(), "payload_length" to bytes.size.toString()))
             return false
         }

@@ -84,10 +84,12 @@ class CallbackDeduper {
     }
 }
 
-class ObservationTimeline {
+class ObservationTimeline(private val capacity: Int = 5_000) {
+    init { require(capacity > 0) }
     private val events = mutableListOf<DiagnosticEvent>()
     private var originNanos = System.nanoTime()
     private var nextId = 0L
+    private var droppedCount = 0L
     @Synchronized fun add(input: ObservationEventInput, timestamp: String): DiagnosticEvent {
         val event = DiagnosticEvent(
             eventId = "EVT-${++nextId}", timestamp = timestamp,
@@ -99,7 +101,9 @@ class ObservationTimeline {
             rawPayloadHex = PayloadHex.encode(input.payload?.copyOf())
         )
         events.add(event)
+        if (events.size > capacity) { events.removeAt(0); droppedCount++ }
         return event
     }
     @Synchronized fun snapshot(): List<DiagnosticEvent> = events.toList()
+    @Synchronized fun droppedEvents(): Long = droppedCount
 }

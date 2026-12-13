@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 — Consolidated passive diagnostics
+
+- Carries the v0.3.1 observation lifecycle repair into the consolidated release: unique observation sessions, wall-clock timestamps, monotonic elapsed duration, live timer, explicit terminal statuses and connection-loss handling.
+- Added bounded RSSI/manufacturer/service advertisement histories and a bounded 5,000-event diagnostic timeline with an overflow counter.
+- Added a bounded application-visible packet capture engine. Prepared write fragments remain individual captured records; there is no automatic reassembly or Bluetooth link-layer capture.
+- Added offline hexadecimal codec/decoder, byte comparison, length/duplicate/frequency/prefix/suffix analysis, and a CRC-16/CCITT-FALSE trailing big-endian candidate validator. CRC output is explicitly classified as a hypothesis.
+- Added a protocol evidence registry and command registry. Every live command entry is disabled and has no invented packet format or expected reply. The queue and GATT command guard remain locked.
+- Added an offline simulator with isolated `SIM-*` sessions and synthetic discovery, errors, server requests, malformed samples, CRC examples, duplicate and stale callback scenarios. Simulation data is not written into hardware exports.
+- Added an evidence-gated guided field checklist and offline packet tools to the dashboard.
+- Diagnostic share now includes complete JSON, human-readable TXT, and a compact summary; includes scan history, both role timelines, packet capture/analysis, CRC hypotheses, evidence classifications, checklist, advertising status and command safety state.
+- Phone advertising remains unimplemented, so advertising is explicitly `NOT_APPLICABLE`; the local server service registration does not prove Pod-initiated reverse connectivity.
+- Updated app version to 0.4.0 (version code 5), README and field-test documentation.
+
+### Verification
+
+- `./gradlew test` — see `PHASE_0_4_0_TEST_REPORT.md` for exact variant counts and result.
+- `./gradlew assembleDebug` — see `PHASE_0_4_0_IMPLEMENTATION_REPORT.md`.
+- No emulator, fresh physical phone, or Tripper Pod test was performed for v0.4.0.
+
 ## 0.3.1 patch to the existing 0.3 release
 
 This is a patch to the existing GitHub release `v0.3`, not a new `v0.3.1` release/tag. The app version is `0.3.1`; the existing release notes and downloadable APK/source assets are to be updated to identify this patch.

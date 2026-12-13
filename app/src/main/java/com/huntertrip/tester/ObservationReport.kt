@@ -6,7 +6,9 @@ import org.json.JSONObject
 class ObservationReport(
     private val metadata: JSONObject,
     private val events: List<DiagnosticEvent>,
-    private val observation: ObservationSnapshot
+    private val observation: ObservationSnapshot,
+    private val packets: List<CapturedPacket> = emptyList(),
+    private val hardwareChecklist: JSONArray = JSONArray()
 ) {
     private val observationEvents: List<DiagnosticEvent>
         get() = observation.sessionId?.let { id -> events.filter { it.metadata["observation_session_id"] == id } }.orEmpty()
@@ -38,10 +40,19 @@ class ObservationReport(
             .put("application_commands_transmitted", false)
         val client = events.filter { it.role == ObservationRole.REMOTE_CLIENT }
         val local = events.filter { it.role == ObservationRole.LOCAL_SERVER }
+        val analysis = ProtocolAnalyzer.analyze(packets.map { it.payloadHex })
+        val crc = JSONArray().also { out -> packets.filter { it.payloadLength == 20 }.forEach { p ->
+            out.put(JSONObject().put("packet_id", p.packetId).put("result", PacketCodec.verifyTrailingBigEndianCrc(PacketCodec.parseHex(p.payloadHex)).toJson()))
+        } }
+        info.put("protocol_findings", ProtocolResearch.findingsJson()).put("command_registry", ProtocolResearch.commandsJson())
+        info.put("advertising_supported_by_app", false).put("advertising_state", "NOT_IMPLEMENTED_PHONE_DOES_NOT_ADVERTISE")
+        info.put("simulation", false).put("test_checklist", metadata.optJSONArray("test_checklist") ?: hardwareChecklist)
         val root = JSONObject().put("metadata", info).put("summary", summary(events))
             .put("remote_client_timeline", eventArray(client))
             .put("local_server_timeline", eventArray(local))
             .put("combined_timeline", eventArray(events))
+            .put("packet_captures", JSONArray().also { out -> packets.forEach { out.put(it.toJson()) } })
+            .put("packet_analysis", analysis.toJson()).put("crc_hypothesis_results", crc)
         return root
     }
 
@@ -67,6 +78,13 @@ class ObservationReport(
             appendLine("Local server state: ${metadata.optString("serverState", "not recorded")} · connected peers ${metadata.optInt("localServerConnectedPeerCount")}")
             appendLine("Observation duration: ${observation.durationMs}ms${if (observation.exportStatus == ObservationExportStatus.NOT_STARTED) " (not started)" else ""}")
             appendLine("Observe only: true · application commands transmitted: false")
+            appendLine("Phone advertising: not implemented; local service is not advertised")
+            appendLine("Captured application-visible GATT payloads: ${packets.size} (not Bluetooth link-layer capture)")
+            appendLine("Packet analysis: ${ProtocolAnalyzer.analyze(packets.map { it.payloadHex }).toJson()}")
+            packets.filter { it.payloadLength == 20 }.forEach { packet ->
+                appendLine("CRC hypothesis ${packet.packetId}: ${PacketCodec.verifyTrailingBigEndianCrc(PacketCodec.parseHex(packet.payloadHex)).toJson()}")
+            }
+            appendLine("Protocol finding evidence: ${ProtocolResearch.findings.joinToString { "${it.key}=${it.evidence}" }}")
             appendLine("\nSummary:")
             summary.keys().asSequence().forEach { appendLine("- $it: ${summary.opt(it)}") }
             appendLine("\nREMOTE_CLIENT timeline (PHONE → TRIPPER POD role):")
@@ -77,6 +95,25 @@ class ObservationReport(
             local.forEach { appendLine(it.toText()) }
             appendLine("\nCombined chronological timeline:")
             events.forEach { appendLine(it.toText()) }
+        }
+    }
+
+    fun toCompactSummary(): String {
+        val summary = summary(events)
+        return buildString {
+            appendLine("HUNTERTRIP FIELD SUMMARY · ${metadata.optString("applicationVersion")}")
+            appendLine("Observation: ${observation.exportStatus} · ${observation.durationMs} ms · ${observation.sessionId ?: "no session"}")
+            appendLine("Pod discovered: ${summary.optBoolean("tripper_pod_discovered")}")
+            appendLine("Remote GATT connected: ${summary.optBoolean("remote_gatt_connection_successful")}")
+            appendLine("Service discovery: ${summary.optBoolean("service_discovery_successful")}")
+            appendLine("Expected characteristic: ${summary.optBoolean("expected_characteristic_found")}")
+            appendLine("Local server ready: ${summary.optBoolean("local_gatt_server_ready")}")
+            appendLine("Phone advertising: no · not implemented")
+            appendLine("Local-server peer callback: ${summary.optBoolean("local_server_reported_peer_connection")}")
+            appendLine("Incoming writes=${summary.optInt("incoming_server_write_request_count")} reads=${summary.optInt("incoming_server_read_request_count")} descriptorWrites=${summary.optInt("incoming_descriptor_write_count")} descriptorReads=${summary.optInt("incoming_descriptor_read_count")}")
+            appendLine("Application-visible packets captured: ${packets.size}; no link-layer capture")
+            appendLine("Application commands transmitted: false")
+            appendLine("Protocol / CRC conclusions remain evidence-labelled research findings.")
         }
     }
 

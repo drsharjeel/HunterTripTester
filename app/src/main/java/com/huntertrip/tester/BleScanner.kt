@@ -1,6 +1,7 @@
 package com.huntertrip.tester
 
 import android.bluetooth.BluetoothAdapter
+import android.annotation.SuppressLint
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -8,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 
 /** Owns exactly one short, foreground BLE scan session at a time. */
+@SuppressLint("MissingPermission") // Scan entry is UI permission-gated; platform calls catch permission revocation.
 class BleScanner(
     private val adapter: BluetoothAdapter?,
     private val log: (String, String, String?) -> Unit,
@@ -91,15 +93,18 @@ class BleScanner(
         val services = result.scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() }?.toSet().orEmpty()
         val candidate = name.equals(TARGET_NAME, true) || address.equals(TARGET_ADDRESS, true)
         val expected = if (services.isEmpty()) null else services.contains(PacketEncoder.SERVICE)
-        val item = ScannerStateManager.Device(name.ifBlank { "Unknown BLE device" }, address, result.rssi,
-            System.currentTimeMillis(), services, candidate, expected)
-        if (!model.add(id, item)) return
+        val now = System.currentTimeMillis()
         val mfg = result.scanRecord?.manufacturerSpecificData
         val raw = if (mfg == null) "" else (0 until mfg.size()).joinToString(" ") { i -> "${mfg.keyAt(i).toString(16)}:${PacketEncoder.hex(mfg.valueAt(i))}" }
-        log("SCAN_RESULT", "RX", "${address} name=${item.name} rssi=${item.rssi} expectedService=${expected?.toString() ?: "unknown"} services=${services.joinToString()} mfg=$raw")
+        val manufacturer = if (mfg == null) emptyMap() else (0 until mfg.size()).associate { i -> mfg.keyAt(i).toString() to PayloadHex.encode(mfg.valueAt(i)).orEmpty() }
+        val item = ScannerStateManager.Device(name.ifBlank { "Unknown BLE device" }, address, result.rssi,
+            now, services, candidate, expected, manufacturerDataHex = manufacturer)
+        if (!model.add(id, item)) return
+        val aggregate = model.devices().first { it.address == address }
+        log("SCAN_RESULT", "RX", "${address} name=${aggregate.name} rssi=${aggregate.rssi} count=${aggregate.advertisementCount} expectedService=${expected?.toString() ?: "unknown"} services=${services.joinToString()} mfg=$raw")
         observe(ObservationEventInput(ObservationRole.APP, "SCAN_RESULT", "SCAN-${id.toString().padStart(3, '0')}", id, address, item.name,
-            description = "BLE advertisement observed", metadata = mapOf("rssi_dbm" to item.rssi.toString(), "advertised_service_uuids" to services.sorted().joinToString(","), "expected_service_advertised" to (expected?.toString() ?: "unknown"))))
-        found(result, item)
+            description = "BLE advertisement observed", metadata = mapOf("rssi_dbm" to aggregate.rssi.toString(), "advertised_service_uuids" to services.sorted().joinToString(","), "expected_service_advertised" to (expected?.toString() ?: "unknown"), "first_seen_epoch_ms" to aggregate.firstSeenMillis.toString(), "last_seen_epoch_ms" to aggregate.lastSeenMillis.toString(), "advertisement_count" to aggregate.advertisementCount.toString(), "rssi_history_dbm" to aggregate.rssiHistory.joinToString(","), "manufacturer_data_hex" to aggregate.manufacturerDataHex.toSortedMap().entries.joinToString(";") { "${it.key}:${it.value}" })))
+        found(result, aggregate)
         publish()
     }
 

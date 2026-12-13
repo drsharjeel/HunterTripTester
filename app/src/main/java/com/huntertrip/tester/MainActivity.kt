@@ -1,6 +1,7 @@
 package com.huntertrip.tester
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
@@ -18,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -30,6 +32,7 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
+@SuppressLint("MissingPermission") // UI checks runtime Bluetooth permissions and handles SecurityException at platform calls.
 class MainActivity : Activity() {
     private val colors = Palette
     private var adapter: BluetoothAdapter? = null
@@ -68,12 +71,18 @@ class MainActivity : Activity() {
     private var passiveServerDetails: TextView? = null
     private var passivePayloadHex: String? = null
     private var passiveObservationValue: TextView? = null
+    private var guidedObservationTimer: TextView? = null
+    private var guidedChecklist: LinearLayout? = null
+    private var guidedDeviceList: LinearLayout? = null
+    private var guidedStartObservationButton: Button? = null
+    private var guidedStopObservationButton: Button? = null
     private var passiveObservationTicker: Runnable? = null
     private var startObservationButton: Button? = null
     private var stopObservationButton: Button? = null
     private var selectedDevice: BluetoothDevice? = null
     private var characteristic: BluetoothGattCharacteristic? = null
     private val queue = SessionWriteQueue<ByteArray> { ObserveOnlyCommandGuard.mayEnqueueApplicationCommand() }
+    private val hardwareTestRunner = HardwareTestRunner()
     private var busy = false
     private var writeGeneration = 0
     private var keepaliveOn = false
@@ -99,6 +108,7 @@ class MainActivity : Activity() {
             if (::recentLog.isInitialized) appendLog(line)
             renderPassiveTimeline()
             updateObservationUi()
+            refreshGuidedChecklistUi()
         } }
         connection = ConnectionManager { state -> runOnUiThread { renderConnection(state.name) } }
         scanner = BleScanner(adapter, { category, direction, details -> logger.note(category, "$direction ${details.orEmpty()}") },
@@ -159,8 +169,10 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         page.addView(text("HUNTERTRIP TESTER", 23, colors.text, true))
-        page.addView(text("VERSION 0.3.1  ·  PASSIVE BLE OBSERVATION", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
+        page.addView(text("VERSION 0.4.0  ·  OBSERVE-ONLY DIAGNOSTICS", 11, colors.muted, true).apply { letterSpacing = .12f; setPadding(0, dp(3), 0, dp(14)) })
         page.addView(button("OPEN PASSIVE OBSERVATION", true) { buildPassiveObservationScreen() })
+        page.addView(button("GUIDED FIELD TEST", false) { buildGuidedTestScreen() })
+        page.addView(button("OFFLINE PACKET TOOLS + SIMULATOR", false) { buildOfflineToolsScreen() })
 
         val hero = card(page, colors.panelRaised)
         hero.addView(text("FIELD CHECK", 11, colors.muted, true))
@@ -239,7 +251,7 @@ class MainActivity : Activity() {
         scroll.addView(page); setContentView(scroll)
         page.addView(button("← BACK TO DASHBOARD", false) { buildDashboard() })
         page.addView(text("PASSIVE OBSERVATION", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(2)) })
-        page.addView(text("v0.3.1 patch · no application-level commands, automatic reads, notification subscriptions, or reconnect loops", 12, colors.good, true))
+        page.addView(text("v0.4.0 · observe-only; no application-level commands, automatic reads, notification subscriptions, advertising, or reconnect loops", 12, colors.good, true))
         page.addView(text("Role labels describe which Android GATT endpoint received the callback; they do not prove application-level data direction.", 12, colors.muted).apply { setPadding(0, dp(6), 0, dp(14)) })
 
         section(page, "CONNECTION OVERVIEW", "Live state of the BLE adapter, scan, remote client and phone-side local server.")
@@ -293,6 +305,133 @@ class MainActivity : Activity() {
         passiveTimeline = text("No observation events yet.", 11, colors.secondary).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         card(page).addView(passiveTimeline)
         updatePassiveOverview(); renderPassiveTimeline(); updateObservationUi()
+    }
+
+    private fun buildGuidedTestScreen() {
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(colors.background) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(20), dp(28)); setBackgroundColor(colors.background) }
+        scroll.addView(page); setContentView(scroll)
+        page.addView(button("← DASHBOARD", false) { buildDashboard() })
+        page.addView(text("GUIDED FIELD TEST", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(4)) })
+        val warning = card(page, colors.match)
+        warning.addView(text("OBSERVE-ONLY MODE", 15, colors.good, true))
+        warning.addView(text("No application commands are transmitted. The phone does not advertise its local GATT service in this build. Android exposes application-visible GATT callbacks only; this is not over-the-air link-layer capture.", 13, colors.secondary))
+        section(page, "1 · FIND THE POD", "Scan, then tap a candidate below to select it. Selection does not connect automatically.")
+        page.addView(button("SCAN FOR 30 SECONDS", true) { startScan() })
+        guidedDeviceList = card(page)
+        scanner.devices.forEach(::renderGuidedDevice)
+        if (scanner.devices.isEmpty()) guidedDeviceList?.addView(text("No scan results yet.", 13, colors.muted))
+        page.addView(button("CONNECT TO SELECTED DEVICE", false) { connectSelected() }.apply { isEnabled = selectedDevice != null && connection.state !in setOf(ConnectionManager.State.CONNECTING, ConnectionManager.State.CONNECTED) })
+        section(page, "2 · PREPARE PHONE-SIDE OBSERVER", "The phone GATT server is registered locally. It is not advertised by this build.")
+        page.addView(button("OPEN PHONE GATT SERVER", false) { openServer() })
+        section(page, "3 · PASSIVE OBSERVATION", "Wait for remote service discovery. Start and stop explicitly; the remote GATT connection stays open when the observation stops.")
+        guidedObservationTimer = text("NOT STARTED", 25, colors.text, true).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(6), 0, dp(6)) }
+        page.addView(guidedObservationTimer)
+        guidedStartObservationButton = button("START OBSERVATION", true) { startPassiveObservation() }.also(page::addView)
+        guidedStopObservationButton = button("STOP OBSERVATION", false) { stopPassiveObservation() }.also(page::addView)
+        page.addView(button("EXPORT JSON + TXT + SUMMARY", false) { showExportNotice() })
+        page.addView(button("OPEN OFFLINE PACKET ANALYSIS", false) { buildOfflineToolsScreen() })
+        section(page, "EVIDENCE CHECKLIST", "A step is marked complete only when its corresponding callback or action appears in this app session.")
+        guidedChecklist = card(page)
+        val checklist = guidedChecklist!!
+        refreshHardwareChecklist()
+        hardwareTestRunner.snapshot().forEach { step -> checklist.addView(text("${step.title}\n${step.status}${step.evidence?.let { " · $it" }.orEmpty()}", 13, colors.text).apply { setPadding(0, dp(7), 0, dp(7)) }) }
+        section(page, "FIELD SEQUENCE", "Ignition ON → scan/select → connect/discover → start a 90-second window → stop → export.")
+        page.addView(text("Keep the phone near the Pod. Do not press any PIN, Resume, time, ping, keepalive or experimental control. Physical results depend on the actual field session.", 13, colors.secondary))
+    }
+
+    private fun buildOfflineToolsScreen() {
+        val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(colors.background) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(20), dp(28)); setBackgroundColor(colors.background) }
+        scroll.addView(page); setContentView(scroll)
+        page.addView(button("← DASHBOARD", false) { buildDashboard() })
+        page.addView(text("OFFLINE PACKET TOOLS", 23, colors.text, true).apply { setPadding(0, dp(14), 0, dp(4)) })
+        page.addView(text("SIMULATION · no Bluetooth device is contacted. Synthetic sessions are not included in hardware exports.", 12, colors.good, true))
+        val input = EditText(this).apply { hint = "Hex bytes, e.g. 31 32 33 34 35 36 37 38 39 29 B1"; inputType = InputType.TYPE_CLASS_TEXT; minLines = 2; setTextColor(colors.text); setHintTextColor(colors.muted); setBackgroundColor(colors.panelRaised); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        card(page).addView(input)
+        val result = text("Enter hex to inspect bytes, length, duplicates, frequencies and CRC hypothesis.", 12, colors.secondary).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(8), 0, dp(8)) }
+        page.addView(button("ANALYZE HEX + CRC HYPOTHESIS", true) {
+            result.text = runCatching {
+                val bytes = PacketCodec.parseHex(input.text.toString())
+                val analysis = ProtocolAnalyzer.analyze(listOf(PacketCodec.toHex(bytes)))
+                val crc = if (bytes.size >= 2) PacketCodec.verifyTrailingBigEndianCrc(bytes).toJson().toString(2) else "CRC candidate unavailable: at least 2 bytes required"
+                "Length: ${bytes.size} bytes\nHex: ${PacketCodec.toHex(bytes)}\nAnalysis: ${analysis.toJson()}\nCRC hypothesis only:\n$crc"
+            }.getOrElse { "Input error: ${it.message}" }
+        })
+        page.addView(result)
+        section(page, "SIMULATED SCENARIOS", "These examples are marked SIMULATION and never reach the physical GATT client or hardware report.")
+        SimulationScenario.values().forEach { scenario ->
+            page.addView(button("RUN ${scenario.name.replace('_', ' ')}", false) {
+                val run = SimulationEngine.run(scenario)
+                result.text = "${run.label} · session=${run.sessionId}\nscenario=${run.scenario}\nevents=${run.events.size}\npackets=${run.packets.size}\n" + run.events.joinToString("\n") { "${it.timestamp} ${it.role} ${it.eventType} ${it.rawPayloadHex.orEmpty()}" }
+                Toast.makeText(this, "Offline simulation complete; no hardware contacted", Toast.LENGTH_SHORT).show()
+            })
+        }
+        section(page, "EVIDENCE AND COMMAND SAFETY", "Protocol format and CRC remain unverified research hypotheses.")
+        card(page, colors.match).addView(text("${ProtocolResearch.findings.joinToString("\n") { "${it.key}: ${it.evidence}" }}\n\n${ProtocolResearch.commands.size} command registry entries · all DISABLED for live transmission. Observe-only guard: ${if (ObserveOnlyCommandGuard.mayWriteApplicationCommand()) "ERROR" else "LOCKED"}.", 12, colors.secondary).apply { typeface = Typeface.MONOSPACE })
+    }
+
+    private fun refreshHardwareChecklist(): JSONArray {
+        val events = if (::logger.isInitialized) logger.snapshotEvents() else emptyList()
+        val observation = if (::logger.isInitialized) logger.observationSnapshot() else null
+        val packets = if (::logger.isInitialized) logger.snapshotPackets() else emptyList()
+        fun has(type: String) = events.any { it.eventType == type }
+        fun passedIf(test: Boolean, evidence: String) = if (test) HardwareTestRunner.Evidence(TestStepStatus.PASSED, evidence) else null
+        val evidence = mutableMapOf<String, HardwareTestRunner.Evidence>()
+        passedIf(missingPermissions().isEmpty() && runCatching { adapter?.isEnabled == true }.getOrDefault(false), "Bluetooth enabled and runtime permissions granted")?.let { evidence["permissions"] = it }
+        if (scanner.devices.any { it.isCandidate }) evidence["identify"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "Known candidate appeared in scan")
+        if (has("SCAN_COMPLETED") || has("SCAN_STOPPED")) evidence["scan"] = HardwareTestRunner.Evidence(if (scanner.devices.isNotEmpty()) TestStepStatus.PASSED else TestStepStatus.FAILED, "${scanner.devices.size} deduplicated devices; ${events.count { it.eventType == "SCAN_RESULT" }} advertisement callbacks logged")
+        passedIf(has("REMOTE_CLIENT_CONNECTED"), "Remote-client connection callback recorded")?.let { evidence["connect"] = it }
+        passedIf(has("REMOTE_SERVICE_DISCOVERY_SUCCEEDED"), "Android service-discovery callback succeeded")?.let { evidence["discovery"] = it }
+        passedIf(has("REMOTE_EXPECTED_CHARACTERISTIC_FOUND"), "Expected Tripper characteristic discovered")?.let { evidence["inspect"] = it }
+        passedIf(has("LOCAL_SERVER_READY"), "Android confirmed local service registration")?.let { evidence["server"] = it }
+        evidence["advertising"] = HardwareTestRunner.Evidence(TestStepStatus.NOT_APPLICABLE, "This build does not advertise the phone GATT server")
+        passedIf(has("SERVER_CLIENT_CONNECTED"), "Local-server peer callback observed")?.let { evidence["server_peer"] = it }
+        passedIf(has("REMOTE_CLIENT_CONNECTED"), "Remote-client connection callback observed")?.let { evidence["client_peer"] = it }
+        when (observation?.exportStatus) {
+            ObservationExportStatus.RUNNING -> {
+                evidence["observe_start"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "User-started observation ${observation.sessionId}")
+                evidence["observe_run"] = HardwareTestRunner.Evidence(TestStepStatus.RUNNING, "${observation.durationMs} ms monotonic elapsed")
+            }
+            ObservationExportStatus.COMPLETED -> {
+                evidence["observe_start"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "User-started observation ${observation.sessionId}")
+                evidence["observe_run"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "${observation.durationMs} ms recorded")
+                evidence["observe_stop"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "Stopped: ${observation.stopReason}")
+                evidence["analyze"] = HardwareTestRunner.Evidence(TestStepStatus.PASSED, "Analyzed ${packets.size} application-visible packets")
+                evidence["crc"] = HardwareTestRunner.Evidence(if (packets.any { it.payloadLength == 20 }) TestStepStatus.PASSED else TestStepStatus.SKIPPED, if (packets.any { it.payloadLength == 20 }) "CRC hypothesis evaluated; not protocol confirmation" else "No 20-byte packet available for the candidate CRC layout")
+            }
+            ObservationExportStatus.INTERRUPTED -> evidence["observe_run"] = HardwareTestRunner.Evidence(TestStepStatus.FAILED, "Interrupted: ${observation.stopReason}")
+            ObservationExportStatus.FAILED -> evidence["observe_run"] = HardwareTestRunner.Evidence(TestStepStatus.FAILED, "Failed: ${observation.stopReason}")
+            else -> Unit
+        }
+        hardwareTestRunner.reconcile(evidence)
+        return hardwareTestRunner.toJson()
+    }
+
+    private fun refreshGuidedChecklistUi() {
+        val target = guidedChecklist ?: return
+        refreshHardwareChecklist()
+        target.removeAllViews()
+        hardwareTestRunner.snapshot().forEach { step -> target.addView(text("${step.title}\n${step.status}${step.evidence?.let { " · $it" }.orEmpty()}", 13, colors.text).apply { setPadding(0, dp(7), 0, dp(7)) }) }
+    }
+
+    private fun renderGuidedDevice(item: ScannerStateManager.Device) {
+        val parent = guidedDeviceList ?: return
+        if (parent.childCount == 1 && (parent.getChildAt(0) as? TextView)?.text == "No scan results yet.") parent.removeAllViews()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(9), dp(10), dp(9)); background = rounded(if (selectedDevice?.address == item.address) colors.selected else colors.panelRaised, 10); isClickable = true; isFocusable = true; tag = item.address }
+        row.addView(text("${if (item.isCandidate) "POSSIBLE POD · " else ""}${item.name}", 14, if (item.isCandidate) colors.good else colors.text, true))
+        row.addView(text("${item.address} · RSSI ${item.rssi} dBm · ${item.advertisementCount} advertisements", 11, colors.secondary))
+        row.setOnClickListener {
+            selectedDevice = runCatching { adapter?.getRemoteDevice(item.address) }.getOrNull()
+            logger.record(ObservationEventInput(ObservationRole.APP, "DEVICE_SELECTED", peerAddress = item.address, peerName = item.name, description = "User selected a device from guided field test"))
+            for (index in 0 until parent.childCount) {
+                val child = parent.getChildAt(index)
+                child.background = rounded(if (child.tag == selectedDevice?.address) colors.selected else colors.panelRaised, 10)
+            }
+            updatePassiveOverview(); refreshGuidedChecklistUi()
+        }
+        val existing = (0 until parent.childCount).firstOrNull { parent.getChildAt(it).tag == item.address }
+        if (existing == null) parent.addView(row) else { parent.removeViewAt(existing); parent.addView(row, existing) }
     }
 
     private fun startPassiveObservation() {
@@ -354,6 +493,16 @@ class MainActivity : Activity() {
         }
         startObservationButton?.isEnabled = !running && characteristic != null && connection.state == ConnectionManager.State.CONNECTED
         stopObservationButton?.isEnabled = running
+        guidedObservationTimer?.text = when (snapshot.exportStatus) {
+            ObservationExportStatus.NOT_STARTED -> "NOT STARTED"
+            ObservationExportStatus.RUNNING -> "OBSERVING · $elapsed"
+            ObservationExportStatus.COMPLETED -> "COMPLETED · $elapsed"
+            ObservationExportStatus.INTERRUPTED -> "INTERRUPTED · $elapsed"
+            ObservationExportStatus.FAILED -> "FAILED"
+        }
+        guidedStartObservationButton?.isEnabled = !running && characteristic != null && connection.state == ConnectionManager.State.CONNECTED
+        guidedStopObservationButton?.isEnabled = running
+        refreshGuidedChecklistUi()
         if (!running) stopObservationTicker()
     }
 
@@ -472,6 +621,7 @@ class MainActivity : Activity() {
 
     private fun addDevice(result: ScanResult, item: ScannerStateManager.Device) {
         renderPassiveDevice(item.name, item.address, item.rssi, item.expectedService)
+        renderGuidedDevice(item)
         val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(11), dp(12), dp(11)); background = rounded(if (item.isCandidate) colors.match else colors.panel, 12); isClickable = true; isFocusable = true }
         val title = text(if (item.isCandidate) "POSSIBLE POD  ·  ${item.name}" else item.name, 14, if (item.isCandidate) colors.good else colors.text, true)
         row.addView(title)
@@ -613,7 +763,9 @@ class MainActivity : Activity() {
         val missing = missingPermissions()
         val devices = JSONArray()
         if (::scanner.isInitialized) scanner.devices.forEach { d ->
-            devices.put(JSONObject().put("name", d.name).put("address", d.address).put("rssi", d.rssi).put("lastSeenMillis", d.lastSeenMillis)
+            devices.put(JSONObject().put("name", d.name).put("address", d.address).put("rssi", d.rssi).put("firstSeenAt", isoTime(d.firstSeenMillis)).put("lastSeenAt", isoTime(d.lastSeenMillis))
+                .put("firstSeenEpochMillis", d.firstSeenMillis).put("lastSeenEpochMillis", d.lastSeenMillis).put("advertisementCount", d.advertisementCount)
+                .put("rssiHistory", JSONArray(d.rssiHistory)).put("manufacturerDataHex", JSONObject(d.manufacturerDataHex))
                 .put("advertisedServiceUuids", JSONArray(d.advertisedServices)).put("possiblePodCandidate", d.isCandidate)
                 .put("expectedServiceAdvertised", d.expectedService?.toString() ?: "unknown"))
         }
@@ -635,6 +787,8 @@ class MainActivity : Activity() {
             .put("android_api", Build.VERSION.SDK_INT)
             .put("observe_only", true)
             .put("application_commands_transmitted", false)
+            .put("localServerAdvertising", false)
+            .put("scanEventsDroppedFromBoundedTimeline", logger.snapshotEvents().let { if (logger.timelineDroppedEvents() > 0) logger.timelineDroppedEvents() else 0 })
             .put("localServerConnectedPeerCount", if (::server.isInitialized) server.connectedPeerCount else 0)
             .put("localServerPeerSessions", JSONArray().also { out -> if (::server.isInitialized) server.connectedPeers.forEach { peer -> out.put(JSONObject().put("session_id", peer.sessionId).put("generation", peer.generation).put("address", peer.address).put("name", peer.name)) } })
             .put("remoteClientSessionId", if (::client.isInitialized && client.gatt != null) client.currentSessionId else "none")
@@ -645,8 +799,12 @@ class MainActivity : Activity() {
             .put("selectedDeviceAddress", selectedDevice?.let { runCatching { it.address }.getOrNull() } ?: "")
             .put("discoveredDeviceCount", devices.length())
             .put("devices", devices)
+            .put("test_checklist", refreshHardwareChecklist())
             .put("privacy", "No GPS coordinates or unrelated personal data are collected")
     }
+
+    private fun isoTime(epochMillis: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(Date(epochMillis))
 
     @Suppress("DEPRECATION")
     private fun appVersion(): String = runCatching {
@@ -675,7 +833,7 @@ class MainActivity : Activity() {
     private fun enqueue(bytes: ByteArray) {
         if (!ObserveOnlyCommandGuard.mayEnqueueApplicationCommand()) {
             logger.add("APPLICATION_COMMAND_BLOCKED", "", "Application-level command rejected by v0.3 observe-only guard; bytes were not queued or written")
-            toast("Application command transmission is disabled in Phase 0.3")
+            toast("Application command transmission is disabled in observe-only mode")
             return
         }
         if (characteristic == null || connection.state != ConnectionManager.State.CONNECTED) { toast("Connect and discover the target characteristic first"); return }

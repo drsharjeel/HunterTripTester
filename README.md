@@ -1,10 +1,10 @@
 # HunterTrip Tester
 
-**Version 0.3.1 patch to the existing v0.3 release · Passive BLE observation lifecycle repair**
+**Version 0.4.0 · Consolidated passive BLE diagnostics and offline protocol research tools**
 
-HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. The v0.3 release adds separate remote-client and local-server timelines, passive GATT service inspection, incoming local-server request capture, raw payload export, and a hard application-write prohibition. The v0.3.1 patch repairs observation session lifecycle, elapsed time and report status handling; it updates the existing v0.3 release rather than creating a separate release tag.
+HunterTrip Tester is an experimental Android BLE diagnostic app for observing the Royal Enfield Tripper Pod fitted to a Hunter 350. Version 0.4.0 carries forward the v0.3.1 observation lifecycle repair and adds bounded scan/payload history, offline packet analysis and CRC hypothesis checks, an isolated simulator, an evidence-gated field checklist, and JSON/TXT/compact exports. It does not perform active protocol experimentation.
 
-> Community reverse-engineering utility; not an official Royal Enfield product or protocol specification. This phase does not send commands, read remote characteristics, enable notifications, advertise the phone's local service, or automatically reconnect. Physical compatibility and protocol behavior must be tested on a powered Pod while the motorcycle is parked.
+> Community reverse-engineering utility; not an official Royal Enfield product or protocol specification. Live application commands are locked off. This build does not read remote characteristics, enable notifications, advertise the phone's local service, or automatically reconnect. Physical compatibility and protocol behavior remain unverified until tested on a powered Pod while the motorcycle is parked.
 
 ## Phase 0.3 safety contract
 
@@ -99,4 +99,38 @@ Follow [PHASE_0_3_HARDWARE_TEST_GUIDE.md](PHASE_0_3_HARDWARE_TEST_GUIDE.md). Do 
 
 ## Verification status
 
-The v0.3 baseline results are in [PHASE_0_3_IMPLEMENTATION_REPORT.md](PHASE_0_3_IMPLEMENTATION_REPORT.md); the v0.3.1 patch results are in [PHASE_0_3_1_IMPLEMENTATION_REPORT.md](PHASE_0_3_1_IMPLEMENTATION_REPORT.md). See [PHASE_0_3_1_ROOT_CAUSE_REPORT.md](PHASE_0_3_1_ROOT_CAUSE_REPORT.md) for the v0.3 lifecycle audit and [PHASE_0_3_1_HARDWARE_TEST_GUIDE.md](PHASE_0_3_1_HARDWARE_TEST_GUIDE.md) for the repaired 90-second procedure. A successful JVM test/build is not physical BLE verification.
+The v0.4.0 architecture is in [PHASE_0_4_0_ARCHITECTURE.md](PHASE_0_4_0_ARCHITECTURE.md), implementation details in [PHASE_0_4_0_IMPLEMENTATION_REPORT.md](PHASE_0_4_0_IMPLEMENTATION_REPORT.md), test results in [PHASE_0_4_0_TEST_REPORT.md](PHASE_0_4_0_TEST_REPORT.md), and the consolidated field procedure in [PHASE_0_4_0_HARDWARE_TEST_GUIDE.md](PHASE_0_4_0_HARDWARE_TEST_GUIDE.md). Prior lifecycle root-cause analysis remains in [PHASE_0_3_1_ROOT_CAUSE_REPORT.md](PHASE_0_3_1_ROOT_CAUSE_REPORT.md). A successful JVM test/build is not physical BLE verification.
+
+## Version 0.4.0 consolidated diagnostics
+
+### Guided field workflow
+
+The dashboard now links to **Guided Field Test**, **Passive Observation**, and **Offline Packet Tools**. The field checklist records evidence for Bluetooth and permissions, scan and device identification, remote GATT connection/discovery, local server registration, separate client/server callbacks, observation, analysis, and export. A step is not marked passed without evidence. Phone advertising is explicitly **not applicable** in this build: source registers the local GATT service but contains no advertiser/startAdvertising call.
+
+Recommended single visit: ignition ON, scan/select `RE_DISP`, connect/discover, start a user-controlled 90-second observation, stop, review, and export. No intermediate v0.3.1 APK installation is required. See [PHASE_0_4_0_HARDWARE_TEST_GUIDE.md](PHASE_0_4_0_HARDWARE_TEST_GUIDE.md).
+
+### Bounded capture and offline analysis
+
+- Scanner deduplicates by address while retaining first/last seen UTC times, advertised service UUIDs, manufacturer bytes, advertisement count, and up to 64 RSSI samples per device.
+- The diagnostic timeline is capped at 5,000 events. When it rolls over, the export reports dropped older events. The packet capture store is capped at 2,000 payload records.
+- Packet capture contains only application-visible incoming GATT callback payloads. It is not an arbitrary BLE, ATT, HCI or link-layer sniffer. Prepared-write fragments remain separate and are not silently reassembled.
+- Offline tools parse/format hex, inspect bytes without assigning unknown command meanings, compare byte offsets, group by length, detect duplicates and calculate byte frequencies/common prefixes/suffixes.
+- The CRC-16/CCITT-FALSE trailing big-endian validator reports computed/observed CRC and candidate range. The 18+2 packet layout and CRC remain **HYPOTHESIS**, not an official protocol definition.
+- Simulation scenarios have `SIM-*` session IDs and are labelled `SIMULATION`. Synthetic data does not enter physical-device timelines or hardware exports.
+
+### Exports and safety
+
+Each export shares `huntertrip-diagnostics.json`, `huntertrip-diagnostics.txt`, and `huntertrip-summary.txt`. JSON includes separate `REMOTE_CLIENT` and `LOCAL_SERVER` timelines, their combined chronology, scan and device metadata, observation timestamps/status/duration, captures, analysis, CRC hypothesis results, evidence classifications, command registry, guided checklist, and advertising status. The report distinguishes no payload, empty payload and captured bytes. `application_commands_transmitted` remains `false`.
+
+Every registry item (Show PIN, Resume, PIN confirmation, time sync, firmware ping, keepalive, other discovered command) is disabled and has no invented packet format or expected response. Scanning, service discovery, analysis, simulation and export cannot enqueue an app command. No remote read, CCCD write, automatic notification setup, local advertising or reconnect loop is performed.
+
+### Version and verification
+
+Version 0.4.0 uses app version code 5, minSdk 23 and targetSdk 35. Build with JDK 17 and Android SDK Platform 35:
+
+```powershell
+.\gradlew.bat test
+.\gradlew.bat assembleDebug
+```
+
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. See `PHASE_0_4_0_TEST_REPORT.md` for exact test results and environment coverage. No emulator, physical phone, or Tripper Pod v0.4.0 test has been performed; code/unit tests and synthetic simulation must not be described as hardware validation.
